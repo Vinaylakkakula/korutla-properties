@@ -321,7 +321,7 @@ export const supabaseService = {
     return (rows as any[]).map(mapProperty);
   },
 
-  /** Self-registration: creates a PENDING agent application for the signed-in user. */
+  /** Direct self-registration: creates an approved agent account for the signed-in user. */
   async registerAsAgent(input: { name: string; phone: string; experience: string; areas: string[]; about: string }): Promise<void> {
     const { error } = await supabase.rpc('register_as_agent', {
       p_name: input.name,

@@ -59,9 +59,9 @@ Run `supabase/migrations/002_agent_accounts.sql` after 001.
 5. To remove access: set the user's role to buyer in Admin -> Users (access stops immediately) or delete the agent.
 Notes: the link only happens for an email that Supabase has confirmed with a code, so nobody can claim an agent record without owning the inbox. `admin_notes` on an inquiry are visible to the assigned agent, so keep truly private remarks off them.
 
-## 11. Agents creating their own account (migration 003)
-Run `supabase/migrations/003_agent_registration.sql` after 002.
-- Agents open `/agent/register` (also linked from the Sign In page): verify their email with a code, then fill in name, mobile, experience, areas and about.
-- That creates an application with status **pending**. They get no access and are not shown publicly yet.
-- Admin -> Agents lists pending applications first; use the tick to approve or the cross to reject. Approving sets their role to `agent` (portal at `/agent`, they appear on the website); rejecting removes it.
-- Existing agents and agents you add manually in the admin stay approved.
+## 11. Agents creating their own account directly (migrations 003 + 004)
+Run `supabase/migrations/003_agent_registration.sql` after `002`, then `supabase/migrations/004_direct_agent_registration.sql`.
+- `/signin` offers two options right on the sign-in screen: **Buyer / Seller** and **Property Agent**.
+- Selecting **Property Agent** (or opening `/agent/register`) lets an agent verify their email with a 6-digit code, fill in name, mobile, experience, areas and about, and immediately activate their agent account (no waiting for admin approval).
+- Once registered, they get instant access to the Agent Portal (`/agent`) and appear on the website.
+- Admin -> Agents still lets an administrator add agents manually, toggle the Verified badge, or suspend/reject (`X`) / re-approve (`Check`) any agent.

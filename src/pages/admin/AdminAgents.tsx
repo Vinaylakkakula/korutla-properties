@@ -137,11 +137,11 @@ export const AdminAgents: React.FC = () => {
               <Td>{a.isVerified ? <Pill tone="green"><span className="inline-flex items-center gap-1"><BadgeCheck className="w-3 h-3" />verified</span></Pill> : <Pill tone="gray">unverified</Pill>}</Td>
               <Td>
                 <div className="flex gap-1">
-                  {a.status === 'pending' && (
-                    <>
-                      <button aria-label="Approve agent" title="Approve" disabled={decidingId === a.id} onClick={() => decide(a, 'approved')} className="p-1.5 rounded-md hover:bg-neutral-100 text-emerald-600 cursor-pointer"><Check className="w-4 h-4" /></button>
-                      <button aria-label="Reject agent" title="Reject" disabled={decidingId === a.id} onClick={() => decide(a, 'rejected')} className="p-1.5 rounded-md hover:bg-neutral-100 text-red-600 cursor-pointer"><X className="w-4 h-4" /></button>
-                    </>
+                  {a.status !== 'approved' && (
+                    <button aria-label="Approve agent" title="Approve agent" disabled={decidingId === a.id} onClick={() => decide(a, 'approved')} className="p-1.5 rounded-md hover:bg-neutral-100 text-emerald-600 cursor-pointer"><Check className="w-4 h-4" /></button>
+                  )}
+                  {a.status !== 'rejected' && (
+                    <button aria-label={a.status === 'pending' ? 'Reject agent' : 'Suspend agent'} title={a.status === 'pending' ? 'Reject' : 'Suspend / reject agent'} disabled={decidingId === a.id} onClick={() => decide(a, 'rejected')} className="p-1.5 rounded-md hover:bg-neutral-100 text-red-600 cursor-pointer"><X className="w-4 h-4" /></button>
                   )}
                   <button aria-label="Edit" title="Edit" onClick={() => openEdit(a)} className="p-1.5 rounded-md hover:bg-neutral-100 cursor-pointer"><Pencil className="w-4 h-4" /></button>
                   <button aria-label="Delete" title="Delete" onClick={() => setDel(a)} className="p-1.5 rounded-md hover:bg-neutral-100 text-red-600 cursor-pointer"><Trash2 className="w-4 h-4" /></button>

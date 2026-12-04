@@ -21,10 +21,10 @@ export const RequireAgent: React.FC<{ children: React.ReactNode }> = ({ children
         <div className="max-w-md bg-white border border-neutral-200 rounded-2xl p-8 text-center shadow-sm">
           <h1 className="text-xl font-bold text-charcoal mb-2">This area is for agent accounts</h1>
           <p className="text-sm text-charcoal/70 mb-6">
-            Your account ({user?.email || user?.phone}) is not an approved agent account yet. Apply below, or ask the administrator to add you under Agents with the email you sign in with.
+            Your account ({user?.email || user?.phone}) is not an active agent account yet. Register directly below, or ask the administrator to add you under Agents with the email you sign in with.
           </p>
           <div className="flex flex-col sm:flex-row gap-2 justify-center">
-            <Link to="/agent/register" className="inline-block px-5 py-2.5 rounded-xl bg-forest text-white text-sm font-semibold">Create / check agent application</Link>
+            <Link to="/agent/register" className="inline-block px-5 py-2.5 rounded-xl bg-forest text-white text-sm font-semibold">Register as an agent</Link>
             <Link to="/" className="inline-block px-5 py-2.5 rounded-xl border border-neutral-200 text-sm">Back to website</Link>
           </div>
         </div>

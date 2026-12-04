@@ -27,7 +27,7 @@ const Shell: React.FC<{ title: string; subtitle?: string; children: React.ReactN
   </div>
 );
 
-/** Step 1: verify email with a code. Step 2: agent details. Step 3: admin approval. */
+/** Step 1: verify email with a code. Step 2: agent details -> instant Agent Portal access. */
 export const AgentRegisterPage: React.FC = () => {
   const { isAuthenticated, loading, user, refreshProfile } = useAuth();
   const { addToast } = useToast();
@@ -49,10 +49,10 @@ export const AgentRegisterPage: React.FC = () => {
 
   if (!isAuthenticated) {
     return (
-      <Shell title="Create your agent account" subtitle="Step 1 of 2 · Verify your email with a one-time code. No password needed.">
+      <Shell title="Create your agent account" subtitle="Step 1 of 2 · Verify your email with a one-time code to register directly.">
         <OtpSignIn allowSignUp allowPhone={false} onSuccess={() => { /* auth state change re-renders this page */ }} />
         <p className="text-center text-xs text-mutedGray mt-6">
-          Looking for property instead? <Link to="/signin" className="text-forest underline">Regular sign in</Link>
+          Looking for property instead? <Link to="/signin" className="text-forest underline">Sign in as Buyer / Seller</Link>
         </p>
       </Shell>
     );
@@ -113,8 +113,9 @@ export const AgentRegisterPage: React.FC = () => {
         areas: areas.split(',').map((a) => a.trim()).filter(Boolean),
         about: about.trim(),
       });
-      addToast('Application submitted for review.', 'success');
-      reload();
+      await refreshProfile();
+      addToast('Agent account activated! Welcome to the Agent Portal.', 'success');
+      navigate('/agent', { replace: true });
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not submit your application.');
     } finally {
@@ -123,7 +124,7 @@ export const AgentRegisterPage: React.FC = () => {
   };
 
   return (
-    <Shell title="Create your agent account" subtitle="Step 2 of 2 · Tell us about yourself. An administrator approves every agent.">
+    <Shell title="Complete your agent profile" subtitle="Step 2 of 2 · Enter your details to activate your Agent Portal immediately.">
       <form onSubmit={submit} className="space-y-4" noValidate>
         <div className="flex items-center gap-2 text-xs text-forest bg-forest/5 border border-forest/10 rounded-xl px-3 py-2">
           <CheckCircle2 className="w-4 h-4 text-gold shrink-0" /> Verified email: {user?.email}
@@ -134,7 +135,7 @@ export const AgentRegisterPage: React.FC = () => {
         <Input label="Experience" value={experience} onChange={(e) => setExperience(e.target.value)} placeholder="e.g. 5 years" />
         <Input label="Areas you cover (comma separated)" value={areas} onChange={(e) => setAreas(e.target.value)} placeholder="Korutla Town, Metpally" />
         <Textarea label="About you" rows={3} value={about} onChange={(e) => setAbout(e.target.value)} />
-        <Button type="submit" variant="primary" className="w-full" isLoading={saving}>Submit application</Button>
+        <Button type="submit" variant="primary" className="w-full" isLoading={saving}>Activate agent account</Button>
       </form>
     </Shell>
   );
