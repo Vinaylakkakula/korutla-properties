@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { ArrowUpRight } from 'lucide-react';
 import { categories } from '../../data/categories';
 import SectionHeading from '../ui/SectionHeading';
+import { FALLBACK_CARD_IMAGE, handleImageError } from '../../lib/images';
 
 export const CategorySection: React.FC = () => {
   return (
@@ -44,6 +45,7 @@ export const CategorySection: React.FC = () => {
                     src={cat.image}
                     alt={cat.title}
                     loading="lazy"
+                    onError={handleImageError(FALLBACK_CARD_IMAGE)}
                     className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700 ease-out"
                   />
                   {/* Gradient Overlay */}

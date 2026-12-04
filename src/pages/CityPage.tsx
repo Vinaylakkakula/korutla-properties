@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import PropertyCard from '../components/ui/PropertyCard';
 import SectionHeading from '../components/ui/SectionHeading';
 import Button from '../components/ui/Button';
+import { FALLBACK_PROPERTY_IMAGE, handleImageError } from '../lib/images';
 
 export const CityPage: React.FC = () => {
   const { city: cityParam } = useParams<{ city: string }>();
@@ -33,6 +34,7 @@ export const CityPage: React.FC = () => {
           <img
             src={cityData.image}
             alt={cityData.name}
+            onError={handleImageError(FALLBACK_PROPERTY_IMAGE)}
             className="w-full h-full object-cover"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-deep via-deep/60 to-deep/30" />

@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Property } from '../../types/property';
+import { FALLBACK_PROPERTY_IMAGE, PLACEHOLDER_PHOTO, handleImageError } from '../../lib/images';
 import { formatArea, cn } from '../../utils/format';
 import { useFavorites } from '../../context/FavoritesContext';
 import { Badge } from './Badge';
@@ -61,6 +62,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
             src={property.coverImage}
             alt={property.title}
             loading="lazy"
+            onError={handleImageError(FALLBACK_PROPERTY_IMAGE)}
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/20" />
@@ -201,6 +203,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
                 <img
                   src={property.agent.photo}
                   alt={property.agent.name}
+                  onError={handleImageError(PLACEHOLDER_PHOTO)}
                   className="w-7 h-7 rounded-full object-cover border border-neutral-200"
                 />
                 <span className="text-xs text-mutedGray font-medium">
@@ -238,6 +241,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
           src={property.coverImage}
           alt={property.title}
           loading="lazy"
+          onError={handleImageError(FALLBACK_PROPERTY_IMAGE)}
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/25 pointer-events-none" />
@@ -383,6 +387,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
               <img
                 src={property.agent.photo}
                 alt={property.agent.name}
+                onError={handleImageError(PLACEHOLDER_PHOTO)}
                 className="w-6 h-6 rounded-full object-cover border border-neutral-200"
               />
               <span className="text-[11px] text-mutedGray font-medium truncate max-w-[100px]">

@@ -38,6 +38,7 @@ import { useAuth } from '../context/AuthContext';
 import { Property } from '../types/property';
 import { useToast } from '../context/ToastContext';
 import Button from '../components/ui/Button';
+import { FALLBACK_PROPERTY_IMAGE, PLACEHOLDER_PHOTO, handleImageError } from '../lib/images';
 import Badge from '../components/ui/Badge';
 import Modal from '../components/ui/Modal';
 import Input from '../components/ui/Input';
@@ -297,6 +298,7 @@ const PropertyDetailContent: React.FC<{ property: Property }> = ({ property }) =
               src={property.images[activeImageIndex] || property.coverImage}
               alt={property.title}
               onClick={() => setLightboxOpen(true)}
+              onError={handleImageError(FALLBACK_PROPERTY_IMAGE)}
               className="w-full h-full object-cover group-hover:scale-102 transition-transform duration-500"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent pointer-events-none" />
@@ -320,7 +322,7 @@ const PropertyDetailContent: React.FC<{ property: Property }> = ({ property }) =
                   activeImageIndex === idx ? 'border-forest ring-2 ring-forest/20' : 'border-transparent opacity-70 hover:opacity-100'
                 }`}
               >
-                <img src={img} alt={`Thumbnail ${idx + 1}`} className="w-full h-full object-cover" />
+                <img src={img} alt={`Thumbnail ${idx + 1}`} onError={handleImageError(FALLBACK_PROPERTY_IMAGE)} className="w-full h-full object-cover" />
               </button>
             ))}
           </div>
@@ -531,6 +533,7 @@ const PropertyDetailContent: React.FC<{ property: Property }> = ({ property }) =
                 <img
                   src={property.agent.photo}
                   alt={property.agent.name}
+                  onError={handleImageError(PLACEHOLDER_PHOTO)}
                   className="w-16 h-16 rounded-2xl object-cover border-2 border-forest"
                 />
                 <div>
@@ -659,6 +662,7 @@ const PropertyDetailContent: React.FC<{ property: Property }> = ({ property }) =
               <img
                 src={property.images[activeImageIndex]}
                 alt={`Photo ${activeImageIndex + 1}`}
+                onError={handleImageError(FALLBACK_PROPERTY_IMAGE)}
                 className="max-w-full max-h-[75vh] object-contain rounded-xl"
               />
 
@@ -682,7 +686,7 @@ const PropertyDetailContent: React.FC<{ property: Property }> = ({ property }) =
                     activeImageIndex === idx ? 'border-gold' : 'border-transparent opacity-60'
                   }`}
                 >
-                  <img src={img} alt="thumb" className="w-full h-full object-cover" />
+                  <img src={img} alt="thumb" onError={handleImageError(FALLBACK_PROPERTY_IMAGE)} className="w-full h-full object-cover" />
                 </button>
               ))}
             </div>
@@ -720,6 +724,7 @@ const PropertyDetailContent: React.FC<{ property: Property }> = ({ property }) =
               <img
                 src={property.agent.photo}
                 alt={property.agent.name}
+                onError={handleImageError(PLACEHOLDER_PHOTO)}
                 className="w-14 h-14 rounded-2xl object-cover border-2 border-forest"
               />
               <div className="flex-1 min-w-0">

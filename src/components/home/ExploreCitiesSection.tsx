@@ -5,6 +5,7 @@ import { MapPin, ArrowUpRight } from 'lucide-react';
 import { cities } from '../../data/locations';
 import { propertyService } from '../../services/propertyService';
 import SectionHeading from '../ui/SectionHeading';
+import { FALLBACK_CARD_IMAGE, handleImageError } from '../../lib/images';
 
 export const ExploreCitiesSection: React.FC = () => {
   return (
@@ -34,6 +35,7 @@ export const ExploreCitiesSection: React.FC = () => {
                   src={city.image}
                   alt={city.name}
                   loading="lazy"
+                  onError={handleImageError(FALLBACK_CARD_IMAGE)}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-deep/95 via-deep/40 to-transparent group-hover:via-deep/50 transition-colors" />

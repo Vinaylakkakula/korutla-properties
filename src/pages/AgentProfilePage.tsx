@@ -22,6 +22,7 @@ import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import Textarea from '../components/ui/Textarea';
 import SectionHeading from '../components/ui/SectionHeading';
+import { PLACEHOLDER_PHOTO, handleImageError } from '../lib/images';
 
 export const AgentProfilePage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -102,6 +103,7 @@ export const AgentProfilePage: React.FC = () => {
             <img
               src={agent.photo}
               alt={agent.name}
+              onError={handleImageError(PLACEHOLDER_PHOTO)}
               className="w-32 h-32 sm:w-40 sm:h-40 rounded-3xl object-cover border-4 border-gold shadow-floating"
             />
 
@@ -231,6 +233,7 @@ export const AgentProfilePage: React.FC = () => {
                         <img
                           src={rev.userPhoto}
                           alt={rev.userName}
+                          onError={handleImageError(PLACEHOLDER_PHOTO)}
                           className="w-10 h-10 rounded-full object-cover"
                         />
                         <div>

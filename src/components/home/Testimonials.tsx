@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { Star, Quote } from 'lucide-react';
 import { propertyService } from '../../services/propertyService';
 import SectionHeading from '../ui/SectionHeading';
+import { PLACEHOLDER_PHOTO, handleImageError } from '../../lib/images';
 
 export const Testimonials: React.FC = () => {
   const reviews = propertyService.getReviews().slice(0, 6);
@@ -53,6 +54,7 @@ export const Testimonials: React.FC = () => {
                 <img
                   src={rev.userPhoto}
                   alt={rev.userName}
+                  onError={handleImageError(PLACEHOLDER_PHOTO)}
                   className="w-10 h-10 rounded-full object-cover border border-neutral-200"
                 />
                 <div>

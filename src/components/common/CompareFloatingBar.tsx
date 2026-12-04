@@ -5,6 +5,7 @@ import { Scale, X, ArrowRight } from 'lucide-react';
 import { useFavorites } from '../../context/FavoritesContext';
 import { propertyService } from '../../services/propertyService';
 import Button from '../ui/Button';
+import { FALLBACK_PROPERTY_IMAGE, handleImageError } from '../../lib/images';
 
 export const CompareFloatingBar: React.FC = () => {
   const properties = propertyService.getAllProperties();
@@ -39,6 +40,7 @@ export const CompareFloatingBar: React.FC = () => {
                 <img
                   src={p.coverImage}
                   alt={p.title}
+                  onError={handleImageError(FALLBACK_PROPERTY_IMAGE)}
                   className="w-8 h-8 rounded-md object-cover"
                 />
                 <div className="max-w-[100px] sm:max-w-[130px]">

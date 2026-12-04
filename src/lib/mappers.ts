@@ -10,6 +10,11 @@ import {
   Visit,
 } from '../types/property';
 import { LocalityInfo } from '../data/locations';
+import {
+  FALLBACK_CARD_IMAGE,
+  PLACEHOLDER_PHOTO,
+  sanitizeImageUrl,
+} from './images';
 
 /** Columns the anonymous role may read (matches the column grants in migration 001). */
 export const PUBLIC_PROPERTY_COLUMNS =
@@ -19,8 +24,6 @@ export const PUBLIC_PROPERTY_COLUMNS =
   'created_at,updated_at,publish_status';
 
 export const PUBLIC_AGENT_COLUMNS = 'id,name,photo,is_verified,experience,languages,areas_covered,about,created_at';
-
-const PLACEHOLDER_PHOTO = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&q=80';
 
 type Row = Record<string, any>;
 
@@ -32,7 +35,7 @@ export function mapAgent(row: Row | null | undefined): AgentInfo {
     // phone/email are only returned to signed-in users; empty string = hidden by the database
     phone: r.phone ?? '',
     email: r.email ?? '',
-    photo: r.photo || PLACEHOLDER_PHOTO,
+    photo: sanitizeImageUrl(r.photo, PLACEHOLDER_PHOTO),
     isVerified: Boolean(r.is_verified),
     experience: r.experience ?? undefined,
     languages: Array.isArray(r.languages) ? r.languages : [],
@@ -77,8 +80,10 @@ export function mapProperty(row: Row): Property {
     furnishing: row.furnishing ?? undefined,
     parking: row.parking != null ? Number(row.parking) : undefined,
     amenities: Array.isArray(row.amenities) ? row.amenities : [],
-    images: Array.isArray(row.images) && row.images.length > 0 ? row.images : [row.cover_image],
-    coverImage: row.cover_image,
+    images: Array.isArray(row.images) && row.images.length > 0
+      ? row.images.map((img: string) => sanitizeImageUrl(img))
+      : [sanitizeImageUrl(row.cover_image)],
+    coverImage: sanitizeImageUrl(row.cover_image),
     isVerified: Boolean(row.is_verified),
     isFeatured: Boolean(row.is_featured),
     isPremium: Boolean(row.is_premium),
@@ -213,7 +218,7 @@ export function mapLocality(r: Row, propertyCount = 0): LocalityInfo {
     propertyCount,
     description: r.description ?? '',
     avgPrice: r.avg_price ?? '',
-    image: r.image ?? '',
+    image: sanitizeImageUrl(r.image, FALLBACK_CARD_IMAGE),
     highlights: Array.isArray(r.highlights) ? r.highlights : [],
   };
 }
@@ -224,7 +229,7 @@ export function mapReview(r: Row): Review {
     propertyId: r.property_id,
     userId: r.user_id ?? '',
     userName: r.user_name,
-    userPhoto: r.user_photo || PLACEHOLDER_PHOTO,
+    userPhoto: sanitizeImageUrl(r.user_photo, PLACEHOLDER_PHOTO),
     rating: Number(r.rating),
     comment: r.comment,
     createdAt: r.created_at,
@@ -240,7 +245,7 @@ export function mapAdminUser(r: Row): AdminUserRow {
     phone: r.phone ?? '',
     role: r.role,
     isActive: Boolean(r.is_active),
-    photo: r.photo || PLACEHOLDER_PHOTO,
+    photo: sanitizeImageUrl(r.photo, PLACEHOLDER_PHOTO),
     createdAt: r.created_at,
     lastSignInAt: r.last_sign_in_at ?? undefined,
     emailConfirmed: Boolean(r.email_confirmed),

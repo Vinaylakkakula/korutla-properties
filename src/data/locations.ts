@@ -87,7 +87,7 @@ export const cities: CityInfo[] = [
     name: 'Peddapalli',
     state: 'Telangana',
     slug: 'peddapalli',
-    image: 'https://images.unsplash.com/photo-1560448204771-d5438e01b9b1?w=800&q=80',
+    image: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?w=800&q=80',
     propertyCount: 42,
     description: 'A growing district with coal mining heritage, good rail connectivity, and affordable real estate options.',
     popularLocalities: ['Peddapalli Town', 'Ramagundam', 'Manthani', 'Sultanabad', 'Godavarikhani'],
@@ -132,7 +132,7 @@ export const korutlaLocalities: LocalityInfo[] = [
     propertyCount: 32,
     description: 'A well-connected town near Korutla with a growing commercial center, government offices, and emerging residential areas.',
     avgPrice: '₹2,200 / sq.ft',
-    image: 'https://images.unsplash.com/photo-1613490493576-7fcdde59107f?w=800&q=80',
+    image: 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?w=800&q=80',
     highlights: ['Government Offices', 'Railway Station', 'Commercial Growth', 'Hospital Facilities'],
   },
   {
@@ -152,7 +152,7 @@ export const korutlaLocalities: LocalityInfo[] = [
     propertyCount: 20,
     description: 'A growing area with affordable residential plots and excellent potential for long-term property investment.',
     avgPrice: '₹1,200 / sq.ft',
-    image: 'https://images.unsplash.com/photo-1560448204771-d5438e01b9b1?w=800&q=80',
+    image: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?w=800&q=80',
     highlights: ['Affordable Land', 'Agricultural Belt', 'Growing Infrastructure', 'Investment Potential'],
   },
   {
@@ -212,7 +212,7 @@ export const korutlaLocalities: LocalityInfo[] = [
     propertyCount: 12,
     description: 'A quiet settlement near Korutla offering open plots and farm land at competitive prices.',
     avgPrice: '₹750 / sq.ft',
-    image: 'https://images.unsplash.com/photo-1564013799919-ab11bef89d57?w=800&q=80',
+    image: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?w=800&q=80',
     highlights: ['Competitive Pricing', 'Farm Lands', 'Growing Connectivity', 'Near National Highway'],
   },
 ];

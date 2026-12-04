@@ -18,6 +18,7 @@ import {
 import { propertyService } from '../services/propertyService';
 import { supabaseService } from '../services/supabaseService';
 import { useToast } from '../context/ToastContext';
+import { FALLBACK_PROPERTY_IMAGE, PLACEHOLDER_PHOTO, handleImageError } from '../lib/images';
 import { useAuth } from '../context/AuthContext';
 import { Property } from '../types/property';
 import Button from '../components/ui/Button';
@@ -144,6 +145,7 @@ const ScheduleVisitContent: React.FC<{ property: Property }> = ({ property }) =>
             <img
               src={property.agent.photo}
               alt={property.agent.name}
+              onError={handleImageError(PLACEHOLDER_PHOTO)}
               className="w-14 h-14 rounded-2xl object-cover border-2 border-forest"
             />
             <div className="flex-1 min-w-0">
@@ -256,6 +258,7 @@ const ScheduleVisitContent: React.FC<{ property: Property }> = ({ property }) =>
             <img
               src={property.coverImage}
               alt={property.title}
+              onError={handleImageError(FALLBACK_PROPERTY_IMAGE)}
               className="w-full aspect-[16/10] object-cover rounded-2xl"
             />
             <div>
@@ -281,6 +284,7 @@ const ScheduleVisitContent: React.FC<{ property: Property }> = ({ property }) =>
               <img
                 src={property.agent.photo}
                 alt={property.agent.name}
+                onError={handleImageError(PLACEHOLDER_PHOTO)}
                 className="w-10 h-10 rounded-full object-cover border border-neutral-200"
               />
               <div>

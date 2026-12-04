@@ -18,6 +18,7 @@ import { propertyService } from '../services/propertyService';
 import { Property } from '../types/property';
 import PropertyCard from '../components/ui/PropertyCard';
 import Button from '../components/ui/Button';
+import { FALLBACK_PROPERTY_IMAGE, handleImageError } from '../lib/images';
 
 export const MapSearchPage: React.FC = () => {
   const properties = propertyService.getAllProperties();
@@ -163,6 +164,7 @@ export const MapSearchPage: React.FC = () => {
                   <img
                     src={selectedProperty.coverImage}
                     alt={selectedProperty.title}
+                    onError={handleImageError(FALLBACK_PROPERTY_IMAGE)}
                     className="w-full h-full object-cover"
                   />
                   <button

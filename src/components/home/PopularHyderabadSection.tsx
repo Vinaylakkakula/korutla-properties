@@ -5,6 +5,7 @@ import { MapPin, ArrowRight } from 'lucide-react';
 import { LocalityInfo } from '../../data/locations';
 import { supabaseService } from '../../services/supabaseService';
 import SectionHeading from '../ui/SectionHeading';
+import { FALLBACK_CARD_IMAGE, handleImageError } from '../../lib/images';
 
 export const PopularKorutlaSection: React.FC = () => {
   const [localities, setLocalities] = useState<LocalityInfo[]>([]);
@@ -50,6 +51,7 @@ export const PopularKorutlaSection: React.FC = () => {
                   src={loc.image}
                   alt={loc.name}
                   loading="lazy"
+                  onError={handleImageError(FALLBACK_CARD_IMAGE)}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-deep/95 via-deep/40 to-transparent group-hover:via-deep/50 transition-colors" />

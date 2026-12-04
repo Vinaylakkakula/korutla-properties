@@ -175,7 +175,7 @@ VALUES
   'Korutla', 'Venkateshwara Colony', 'Plot 18, Sai Baba Temple Road, Venkateshwara Colony, Korutla - 505326',
   18.8242, 78.7085, 4, 4, 3400, 'sqft', 'east', 2, 2, 'furnished', 2,
   '["Private Garden", "Solar Power Geyser", "24/7 Security CCTV", "Borewell & Municipal Water", "Inverter Backup"]'::jsonb,
-  'https://images.unsplash.com/photo-1613490493576-7fcdde59107f?w=1200&q=80',
+  'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?w=1200&q=80',
   true, true, true, true, 'agent-1', 'available'
 ),
 (

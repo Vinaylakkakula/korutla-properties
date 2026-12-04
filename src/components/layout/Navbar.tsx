@@ -18,6 +18,7 @@ import {
   Compass,
   ShieldCheck,
 } from 'lucide-react';
+import { PLACEHOLDER_PHOTO, handleImageError } from '../../lib/images';
 import Logo from '../ui/Logo';
 import Button from '../ui/Button';
 import { useFavorites } from '../../context/FavoritesContext';
@@ -292,8 +293,9 @@ export const Navbar: React.FC = () => {
                 className="flex items-center gap-2 p-1.5 rounded-full hover:bg-neutral-100 transition-colors"
               >
                 <img
-                  src={user?.photo || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120&q=80'}
+                  src={user?.photo || PLACEHOLDER_PHOTO}
                   alt={user?.name || 'Account'}
+                  onError={handleImageError(PLACEHOLDER_PHOTO)}
                   className="w-8 h-8 rounded-full object-cover border border-gold"
                 />
               </Link>

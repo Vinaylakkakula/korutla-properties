@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import Button from '../ui/Button';
+import { FALLBACK_PROPERTY_IMAGE, handleImageError } from '../../lib/images';
 
 export const HeroSection: React.FC = () => {
   const navigate = useNavigate();
@@ -58,6 +59,7 @@ export const HeroSection: React.FC = () => {
           <img
             src="https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?w=1920&q=85"
             alt="Beautiful property in Korutla, Telangana"
+            onError={handleImageError(FALLBACK_PROPERTY_IMAGE)}
             className="w-full h-full object-cover object-center"
           />
         </motion.div>

@@ -6,6 +6,7 @@ import { cities, LocalityInfo } from '../data/locations';
 import { supabaseService } from '../services/supabaseService';
 import { propertyService } from '../services/propertyService';
 import SectionHeading from '../components/ui/SectionHeading';
+import { FALLBACK_CARD_IMAGE, handleImageError } from '../lib/images';
 
 export const LocationsPage: React.FC = () => {
   const [localities, setLocalities] = useState<LocalityInfo[]>([]);
@@ -63,6 +64,7 @@ export const LocationsPage: React.FC = () => {
                   <img
                     src={loc.image}
                     alt={loc.name}
+                    onError={handleImageError(FALLBACK_CARD_IMAGE)}
                     className="w-full h-full object-cover hover:scale-105 transition-transform duration-500"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-deep/80 via-transparent to-transparent" />
@@ -124,6 +126,7 @@ export const LocationsPage: React.FC = () => {
                   <img
                     src={city.image}
                     alt={city.name}
+                    onError={handleImageError(FALLBACK_CARD_IMAGE)}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-deep/95 via-deep/40 to-transparent group-hover:via-deep/50 transition-colors" />

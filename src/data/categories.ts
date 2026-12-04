@@ -29,7 +29,7 @@ export const categories: CategoryItem[] = [
     description: 'Standalone multi-floor houses with private parking and terrace.',
     slug: 'independent-houses',
     iconName: 'Building',
-    image: 'https://images.unsplash.com/photo-1564013799919-ab11bef89d57?w=800&q=80',
+    image: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?w=800&q=80',
     count: 28,
   },
   {
@@ -39,7 +39,7 @@ export const categories: CategoryItem[] = [
     description: 'Opulent designer villas in premier gated communities with private gardens.',
     slug: 'villas',
     iconName: 'Castle',
-    image: 'https://images.unsplash.com/photo-1613490493576-7fcdde59107f?w=800&q=80',
+    image: 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?w=800&q=80',
     count: 36,
   },
   {
@@ -89,7 +89,7 @@ export const categories: CategoryItem[] = [
     description: 'Prime land parcels ideal for builder floors, mid-rise, and high-rise apartments.',
     slug: 'apartment-development-plots',
     iconName: 'DraftingCompass',
-    image: 'https://images.unsplash.com/photo-1625244724120-1fd1d34d00f5?w=800&q=80',
+    image: 'https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?w=800&q=80',
     count: 19,
   },
   {

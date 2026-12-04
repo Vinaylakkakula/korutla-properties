@@ -5,6 +5,7 @@ import { propertyService } from '../services/propertyService';
 import { formatArea } from '../utils/format';
 import { useFavorites } from '../context/FavoritesContext';
 import Button from '../components/ui/Button';
+import { FALLBACK_PROPERTY_IMAGE, handleImageError } from '../lib/images';
 
 export const ComparePage: React.FC = () => {
   const properties = propertyService.getAllProperties();
@@ -93,6 +94,7 @@ export const ComparePage: React.FC = () => {
                         <img
                           src={p.coverImage}
                           alt={p.title}
+                          onError={handleImageError(FALLBACK_PROPERTY_IMAGE)}
                           className="w-full aspect-[16/10] object-cover rounded-xl"
                         />
                         <span className="text-xs font-bold uppercase tracking-wider text-gold-dark bg-gold/10 px-2 py-0.5 rounded">
