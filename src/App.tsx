@@ -6,6 +6,7 @@ import { FavoritesProvider } from './context/FavoritesContext';
 import { ToastProvider } from './context/ToastContext';
 import ConfigGate from './components/auth/ConfigGate';
 import RequireAuth from './components/auth/RequireAuth';
+import RequireAgent from './components/auth/RequireAgent';
 import RequireAdmin from './components/auth/RequireAdmin';
 
 // Public pages
@@ -26,6 +27,7 @@ const ScheduleVisitPage = lazy(() => import('./pages/ScheduleVisitPage'));
 const LocationsPage = lazy(() => import('./pages/LocationsPage'));
 const CityPage = lazy(() => import('./pages/CityPage'));
 const SignInPage = lazy(() => import('./pages/auth/SignInPage'));
+const AgentRegisterPage = lazy(() => import('./pages/auth/AgentRegisterPage'));
 
 // User dashboard
 const DashboardLayout = lazy(() => import('./pages/dashboard/DashboardLayout'));
@@ -51,6 +53,11 @@ const AdminAreas = lazy(() => import('./pages/admin/AdminAreas'));
 const AdminReviews = lazy(() => import('./pages/admin/AdminReviews'));
 const AdminNotifications = lazy(() => import('./pages/admin/AdminNotifications'));
 const AdminSettings = lazy(() => import('./pages/admin/AdminSettings'));
+const AgentLayout = lazy(() => import('./pages/agent/AgentLayout'));
+const AgentOverview = lazy(() => import('./pages/agent/AgentOverview'));
+const AgentInquiries = lazy(() => import('./pages/agent/AgentInquiries'));
+const AgentVisits = lazy(() => import('./pages/agent/AgentVisits'));
+const AgentListings = lazy(() => import('./pages/agent/AgentListings'));
 
 const PageLoader = () => (
   <div className="min-h-[70vh] flex items-center justify-center" role="status" aria-label="Loading">
@@ -119,6 +126,7 @@ export function App() {
 
                   {/* Passwordless OTP sign-in (sign-up happens automatically on first verification) */}
                   <Route path="/signin" element={<SignInPage />} />
+                  <Route path="/agent/register" element={<AgentRegisterPage />} />
                   <Route path="/signup" element={<Navigate to="/signin" replace />} />
                   <Route path="/forgot-password" element={<Navigate to="/signin" replace />} />
 
@@ -172,6 +180,23 @@ export function App() {
                   <Route path="reviews" element={<AdminReviews />} />
                   <Route path="notifications" element={<AdminNotifications />} />
                   <Route path="settings" element={<AdminSettings />} />
+                </Route>
+
+                {/* ───────── Agent portal (agent accounts only; data limited by RLS) ───────── */}
+                <Route
+                  path="/agent"
+                  element={
+                    <RequireAgent>
+                      <Suspense fallback={<PageLoader />}>
+                        <AgentLayout />
+                      </Suspense>
+                    </RequireAgent>
+                  }
+                >
+                  <Route index element={<AgentOverview />} />
+                  <Route path="inquiries" element={<AgentInquiries />} />
+                  <Route path="visits" element={<AgentVisits />} />
+                  <Route path="listings" element={<AgentListings />} />
                 </Route>
 
                 <Route path="*" element={<Navigate to="/" replace />} />

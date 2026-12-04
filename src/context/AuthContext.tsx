@@ -152,6 +152,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       row = ins.data as Record<string, any> | null;
     }
     if (!row) throw new Error('Profile could not be loaded.');
+    // If an admin created an agent record for this confirmed email, link it (sets role = 'agent').
+    if ((row.role === 'buyer' || row.role === 'seller') && s.user.email) {
+      const { data: linked, error: linkError } = await supabase.rpc('link_agent_account');
+      if (linkError) {
+        console.warn('Agent link check skipped', linkError.message);
+      } else if (linked === true) {
+        const again = await supabase.from('profiles').select('*').eq('id', s.user.id).maybeSingle();
+        if (again.data) row = again.data as Record<string, any>;
+      }
+    }
     if (row.is_active === false) {
       await supabase.auth.signOut();
       throw new AuthFlowError('disabled', 'This account has been disabled. Contact support.');

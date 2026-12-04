@@ -38,6 +38,7 @@ export function mapAgent(row: Row | null | undefined): AgentInfo {
     languages: Array.isArray(r.languages) ? r.languages : [],
     areasCovered: Array.isArray(r.areas_covered) ? r.areas_covered : [],
     about: r.about ?? undefined,
+    status: r.status ?? undefined,
   };
 }
 
@@ -157,6 +158,7 @@ export function mapInquiry(r: Row): Inquiry {
     status: r.status,
     agentId: r.agent_id ?? undefined,
     adminNotes: r.admin_notes ?? undefined,
+    agentNotes: r.agent_notes ?? undefined,
     followUpAt: r.follow_up_at ?? undefined,
     createdAt: r.created_at,
   };
@@ -174,6 +176,7 @@ export function mapVisit(r: Row): Visit {
     status: r.status,
     agentId: r.agent_id ?? undefined,
     adminNotes: r.admin_notes ?? undefined,
+    agentNotes: r.agent_notes ?? undefined,
     notes: r.notes ?? undefined,
     createdAt: r.created_at,
   };

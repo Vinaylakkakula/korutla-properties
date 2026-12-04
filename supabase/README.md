@@ -49,3 +49,19 @@ An earlier version hard-coded a project URL and anon key in the source. The anon
 3. Rebuild and redeploy.
 4. Confirm that `select` on `properties` as anon no longer returns address/images/plot details and that writes are rejected.
 If the old project held real user data, also review Authentication -> Users and the `inquiries`/`visits` tables for anything inserted by outsiders.
+
+## 10. Agent accounts (migration 002)
+Run `supabase/migrations/002_agent_accounts.sql` after 001.
+1. Admin -> Agents -> Add agent, using the agent's **login email** (the address they will receive the code at).
+2. The agent opens the site, goes to `/signin`, enters that email and the code. On first sign-in the account is linked automatically and the role becomes `agent` (the list shows "login linked").
+3. A new "Agent Portal" link appears in the navbar -> `/agent`: their inquiries, visits (approve/reject/complete) and listings. They see only items assigned to them; the database enforces this and limits what they may edit (status and their own notes).
+4. Listings an agent adds via "List Property" are attributed to them and stay `pending` until an admin approves.
+5. To remove access: set the user's role to buyer in Admin -> Users (access stops immediately) or delete the agent.
+Notes: the link only happens for an email that Supabase has confirmed with a code, so nobody can claim an agent record without owning the inbox. `admin_notes` on an inquiry are visible to the assigned agent, so keep truly private remarks off them.
+
+## 11. Agents creating their own account (migration 003)
+Run `supabase/migrations/003_agent_registration.sql` after 002.
+- Agents open `/agent/register` (also linked from the Sign In page): verify their email with a code, then fill in name, mobile, experience, areas and about.
+- That creates an application with status **pending**. They get no access and are not shown publicly yet.
+- Admin -> Agents lists pending applications first; use the tick to approve or the cross to reject. Approving sets their role to `agent` (portal at `/agent`, they appear on the website); rejecting removes it.
+- Existing agents and agents you add manually in the admin stay approved.

@@ -193,11 +193,12 @@ export const supabaseService = {
 
   async updateInquiry(
     id: string,
-    patch: { status?: Inquiry['status']; adminNotes?: string; followUpAt?: string | null; agentId?: string | null }
+    patch: { status?: Inquiry['status']; adminNotes?: string; agentNotes?: string; followUpAt?: string | null; agentId?: string | null }
   ): Promise<Inquiry> {
     const row: Record<string, unknown> = {};
     if (patch.status !== undefined) row.status = patch.status;
     if (patch.adminNotes !== undefined) row.admin_notes = patch.adminNotes;
+    if (patch.agentNotes !== undefined) row.agent_notes = patch.agentNotes;
     if (patch.followUpAt !== undefined) row.follow_up_at = patch.followUpAt;
     if (patch.agentId !== undefined) row.agent_id = patch.agentId;
     const { data, error } = await supabase.from('inquiries').update(row).eq('id', id).select('*');
@@ -257,12 +258,13 @@ export const supabaseService = {
 
   async updateVisit(
     id: string,
-    patch: { status?: Visit['status']; agentId?: string | null; adminNotes?: string }
+    patch: { status?: Visit['status']; agentId?: string | null; adminNotes?: string; agentNotes?: string }
   ): Promise<Visit> {
     const row: Record<string, unknown> = {};
     if (patch.status !== undefined) row.status = patch.status;
     if (patch.agentId !== undefined) row.agent_id = patch.agentId;
     if (patch.adminNotes !== undefined) row.admin_notes = patch.adminNotes;
+    if (patch.agentNotes !== undefined) row.agent_notes = patch.agentNotes;
     const { data, error } = await supabase.from('property_visits').update(row).eq('id', id).select('*');
     if (error) throw toError(error);
     if (!data || data.length === 0) throw new Error('Visit was not updated. You may not have permission.');
@@ -285,6 +287,62 @@ export const supabaseService = {
   async getAgents(): Promise<AgentInfo[]> {
     const rows = unwrap(await supabase.from('agents').select('*').order('created_at', { ascending: true }));
     return (rows as any[]).map(mapAgent);
+  },
+
+  // ── Agent accounts ───────────────────────────────────────────────────────
+  /** The agent record linked to the signed-in login (null when none). */
+  async getMyAgent(): Promise<AgentInfo | null> {
+    const uid = await currentUserId();
+    const { data, error } = await supabase.from('agents').select('*').eq('user_id', uid).maybeSingle();
+    if (error) throw toError(error);
+    return data ? mapAgent(data) : null;
+  },
+
+  async getAgentInquiries(agentId: string): Promise<Inquiry[]> {
+    const rows = unwrap(await supabase.from('inquiries').select('*').eq('agent_id', agentId).order('created_at', { ascending: false }));
+    return (rows as any[]).map(mapInquiry);
+  },
+
+  async getAgentVisits(agentId: string): Promise<Visit[]> {
+    const rows = unwrap(await supabase.from('property_visits').select('*').eq('agent_id', agentId).order('scheduled_date', { ascending: true }));
+    return (rows as any[]).map(mapVisit);
+  },
+
+  /** Listings assigned to the agent plus ones they created themselves (any publish state). */
+  async getAgentProperties(agentId: string): Promise<Property[]> {
+    const uid = await currentUserId();
+    const rows = unwrap(
+      await supabase
+        .from('properties')
+        .select('*, agent:agents(*)')
+        .or(`agent_id.eq.${agentId},created_by.eq.${uid}`)
+        .order('created_at', { ascending: false })
+    );
+    return (rows as any[]).map(mapProperty);
+  },
+
+  /** Self-registration: creates a PENDING agent application for the signed-in user. */
+  async registerAsAgent(input: { name: string; phone: string; experience: string; areas: string[]; about: string }): Promise<void> {
+    const { error } = await supabase.rpc('register_as_agent', {
+      p_name: input.name,
+      p_phone: input.phone,
+      p_experience: input.experience,
+      p_areas: input.areas,
+      p_about: input.about,
+    });
+    if (error) throw toError(error);
+  },
+
+  /** Admin: approve / reject / reset an agent application. */
+  async setAgentStatus(agentId: string, status: 'pending' | 'approved' | 'rejected'): Promise<void> {
+    const { error } = await supabase.rpc('admin_set_agent_status', { p_agent: agentId, p_status: status });
+    if (error) throw toError(error);
+  },
+
+  /** Admin: which agent records already have a login linked. */
+  async getAgentLinks(): Promise<Record<string, boolean>> {
+    const rows = unwrap(await supabase.from('agents').select('id, user_id'));
+    return Object.fromEntries((rows as any[]).map((r) => [r.id, Boolean(r.user_id)]));
   },
 
   async createAgent(agent: AgentInfo): Promise<AgentInfo> {

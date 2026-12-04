@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BadgeCheck, Mail, Pencil, Phone, PlusCircle, Trash2 } from 'lucide-react';
+import { BadgeCheck, Check, Mail, Pencil, Phone, PlusCircle, Trash2, X } from 'lucide-react';
 import { supabaseService } from '../../services/supabaseService';
 import { propertyService } from '../../services/propertyService';
 import { AgentInfo } from '../../types/property';
@@ -22,10 +22,10 @@ const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
 export const AdminAgents: React.FC = () => {
   const { addToast } = useToast();
   const { data, loading, error, reload } = useAsync(async () => {
-    const [agents, inquiries, visits, properties] = await Promise.all([
-      supabaseService.getAgents(), supabaseService.getInquiries(), supabaseService.getVisits(), supabaseService.getProperties(),
+    const [agents, inquiries, visits, properties, links] = await Promise.all([
+      supabaseService.getAgents(), supabaseService.getInquiries(), supabaseService.getVisits(), supabaseService.getProperties(), supabaseService.getAgentLinks(),
     ]);
-    return { agents, inquiries, visits, properties };
+    return { agents, inquiries, visits, properties, links };
   }, []);
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
@@ -35,11 +35,15 @@ export const AdminAgents: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [del, setDel] = useState<AgentInfo | null>(null);
   const [busy, setBusy] = useState(false);
+  const [decidingId, setDecidingId] = useState<string | null>(null);
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return (data?.agents ?? []).filter((a) => !q || `${a.name} ${a.email} ${a.phone}`.toLowerCase().includes(q));
+    const rank = (a: AgentInfo) => (a.status === 'pending' ? 0 : 1);
+    return (data?.agents ?? [])
+      .filter((a) => !q || `${a.name} ${a.email} ${a.phone}`.toLowerCase().includes(q))
+      .sort((a, b) => rank(a) - rank(b));
   }, [data, search]);
 
   const refreshPublic = () => void propertyService.refresh().catch((e) => console.warn('Public refresh failed', e));
@@ -56,7 +60,7 @@ export const AdminAgents: React.FC = () => {
     e.preventDefault();
     if (form.name.trim().length < 2) return setFormError('Name is required.');
     if (!/^\+?[0-9\s-]{10,15}$/.test(form.phone.trim())) return setFormError('Enter a valid phone number.');
-    if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return setFormError('Enter a valid email address.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return setFormError('A valid email is required. It must be the email the agent signs in with.');
     setFormError('');
     const payload: AgentInfo = {
       id: editId ?? '', name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim(), photo: form.photo.trim(),
@@ -75,6 +79,20 @@ export const AdminAgents: React.FC = () => {
       setFormError(err instanceof Error ? err.message : 'Could not save agent.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const decide = async (a: AgentInfo, status: 'approved' | 'rejected') => {
+    setDecidingId(a.id);
+    try {
+      await supabaseService.setAgentStatus(a.id, status);
+      addToast(status === 'approved' ? `${a.name} approved. They now have agent access.` : `${a.name} rejected.`, 'success');
+      reload();
+      refreshPublic();
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : 'Could not update the application.', 'error');
+    } finally {
+      setDecidingId(null);
     }
   };
 
@@ -102,7 +120,7 @@ export const AdminAgents: React.FC = () => {
       <PageHeader title="Agents" subtitle={`${data.agents.length} agents`} actions={<Button variant="primary" size="sm" onClick={openNew} leftIcon={<PlusCircle className="w-4 h-4" />}>Add agent</Button>} />
       <Card>
         <div className="p-4 border-b border-neutral-100"><SearchBox value={search} onChange={setSearch} placeholder="Search agents…" /></div>
-        <Table head={['Agent', 'Contact', 'Listings', 'Inquiries', 'Visits', 'Status', 'Actions']} isEmpty={filtered.length === 0} empty="No agents yet.">
+        <Table head={['Agent', 'Contact', 'Listings', 'Inquiries', 'Visits', 'Account', 'Status', 'Actions']} isEmpty={filtered.length === 0} empty="No agents yet.">
           {filtered.map((a) => (
             <tr key={a.id} className="hover:bg-neutral-50/60">
               <Td>
@@ -115,9 +133,16 @@ export const AdminAgents: React.FC = () => {
               <Td>{data.properties.filter((p) => p.agent.id === a.id).length}</Td>
               <Td>{data.inquiries.filter((i) => i.agentId === a.id).length}</Td>
               <Td>{data.visits.filter((v) => v.agentId === a.id).length}</Td>
+              <Td>{a.status === 'pending' ? <Pill tone="amber">awaiting approval</Pill> : a.status === 'rejected' ? <Pill tone="red">rejected</Pill> : data.links[a.id] ? <Pill tone="green">login linked</Pill> : <Pill tone="gray">waiting for sign-in</Pill>}</Td>
               <Td>{a.isVerified ? <Pill tone="green"><span className="inline-flex items-center gap-1"><BadgeCheck className="w-3 h-3" />verified</span></Pill> : <Pill tone="gray">unverified</Pill>}</Td>
               <Td>
                 <div className="flex gap-1">
+                  {a.status === 'pending' && (
+                    <>
+                      <button aria-label="Approve agent" title="Approve" disabled={decidingId === a.id} onClick={() => decide(a, 'approved')} className="p-1.5 rounded-md hover:bg-neutral-100 text-emerald-600 cursor-pointer"><Check className="w-4 h-4" /></button>
+                      <button aria-label="Reject agent" title="Reject" disabled={decidingId === a.id} onClick={() => decide(a, 'rejected')} className="p-1.5 rounded-md hover:bg-neutral-100 text-red-600 cursor-pointer"><X className="w-4 h-4" /></button>
+                    </>
+                  )}
                   <button aria-label="Edit" title="Edit" onClick={() => openEdit(a)} className="p-1.5 rounded-md hover:bg-neutral-100 cursor-pointer"><Pencil className="w-4 h-4" /></button>
                   <button aria-label="Delete" title="Delete" onClick={() => setDel(a)} className="p-1.5 rounded-md hover:bg-neutral-100 text-red-600 cursor-pointer"><Trash2 className="w-4 h-4" /></button>
                 </div>
@@ -133,12 +158,13 @@ export const AdminAgents: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input label="Name *" value={form.name} onChange={(e) => set('name', e.target.value)} />
             <Input label="Phone *" value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="+91XXXXXXXXXX" />
-            <Input label="Email" type="email" value={form.email} onChange={(e) => set('email', e.target.value)} />
+            <Input label="Login email *" type="email" value={form.email} onChange={(e) => set('email', e.target.value)} />
             <Input label="Experience" value={form.experience} onChange={(e) => set('experience', e.target.value)} placeholder="8 years" />
             <Input label="Photo URL" value={form.photo} onChange={(e) => set('photo', e.target.value)} />
             <Input label="Languages (comma separated)" value={form.languages} onChange={(e) => set('languages', e.target.value)} />
           </div>
           <Input label="Areas covered (comma separated)" value={form.areas} onChange={(e) => set('areas', e.target.value)} />
+          <p className="text-xs text-mutedGray">The agent gets their own portal by signing in at /signin with an email code for this exact address. The login links automatically on first sign-in.</p>
           <Textarea label="About" rows={3} value={form.about} onChange={(e) => set('about', e.target.value)} />
           <label className="inline-flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={form.isVerified} onChange={(e) => set('isVerified', e.target.checked)} className="rounded text-forest" />Verified agent</label>
           <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">

@@ -29,6 +29,7 @@ export type FacingType =
   | 'south-west';
 
 export interface AgentInfo {
+  status?: 'pending' | 'approved' | 'rejected';
   id: string;
   name: string;
   phone: string;
@@ -155,6 +156,7 @@ export interface Inquiry {
   status: 'pending' | 'responded' | 'closed';
   agentId?: string;
   adminNotes?: string;
+  agentNotes?: string;
   followUpAt?: string;
   createdAt: string;
 }
@@ -172,6 +174,7 @@ export interface Visit {
   status: VisitStatus;
   agentId?: string;
   adminNotes?: string;
+  agentNotes?: string;
   notes?: string;
   createdAt: string;
 }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { Lock } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { safeRedirect } from '../../lib/validation';
@@ -44,6 +44,11 @@ export const SignInPage: React.FC = () => {
         )}
 
         <OtpSignIn onSuccess={() => navigate(redirectTo, { replace: true })} />
+
+        <p className="text-center text-xs text-mutedGray mt-6">
+          Are you a property agent?{' '}
+          <Link to="/agent/register" className="text-forest font-semibold underline">Create an agent account</Link>
+        </p>
       </div>
     </div>
   );

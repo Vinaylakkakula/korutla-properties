@@ -27,6 +27,11 @@ Please run: `npm install && npx tsc --noEmit && npm run build`, then follow `sup
 
 **Supabase** - official SDK everywhere; env vars are only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`; the hard-coded fallback URL/key was removed. `.env.example` has no real values.
 
+## Agent accounts (migration 002) - added after the first delivery
+Separate login per agent. Admin adds the agent with their login email; on first email-OTP sign-in the account links itself (`link_agent_account()` RPC, confirmed emails only) and gets role `agent`. `/agent` portal: overview, inquiries (status + own notes, call/WhatsApp/email), visits (approve/reject/complete + notes), listings (assigned + own, with approval status; adding goes through `/sell` and stays pending). Enforced in the database: RLS limits rows to the agent's assignments, triggers restrict agents to status + notes, demoting the role removes access instantly. **UNVERIFIED**: migration 002 has never been run; the agent pages have never been opened in a browser.
+**Agent self-registration (migration 003):** `/agent/register` (email OTP, then a details form) creates a *pending* application via `register_as_agent()`; an admin approves/rejects in Admin > Agents (`admin_set_agent_status()`), which sets/removes role `agent`. Until approved the person has no agent access and is hidden from the public agent list (RLS on `agents.status`). **UNVERIFIED** like the rest - migration 003 and the pages have not been run.
+Also added `vercel.json` (SPA rewrites for direct URLs and refresh).
+
 ## Database (`supabase/migrations/001_secure_auth_and_rls.sql`)
 Idempotent, non-destructive. Adds publish workflow, `is_active`, agent/admin-note columns, `localities`, `notifications`, `admin_activity_log`. Helper functions `is_admin()`, `current_agent_id()`. Triggers: profile creation (role always `buyer`), block role/active self-edit, non-admin property writes forced to `pending`, inquiry rate limit (10/hour), visit-update guard (users may only cancel), server-generated notifications, admin audit log. Old permissive policies are dropped and replaced with least-privilege policies and column grants. Storage bucket locked to 5 MB JPEG/PNG/WebP; admin writes `properties/`, users write only `submissions/<uid>/`.
 

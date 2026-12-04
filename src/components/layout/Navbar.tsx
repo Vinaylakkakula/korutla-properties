@@ -243,6 +243,17 @@ export const Navbar: React.FC = () => {
               Farm Land
             </Link>
 
+            {user?.role === 'agent' && (
+              <Link
+                to="/agent"
+                className={`transition-colors flex items-center gap-1 font-semibold ${linkTextColor} ${
+                  location.pathname.startsWith('/agent') ? 'text-gold font-bold' : ''
+                }`}
+              >
+                <span>Agent Portal</span>
+              </Link>
+            )}
+
             <Link
               to={isAdmin ? '/admin' : '/admin/login'}
               className={`transition-colors flex items-center gap-1 font-semibold ${linkTextColor} ${
@@ -426,6 +437,16 @@ export const Navbar: React.FC = () => {
                   <UserIcon className="w-5 h-5" />
                   Dashboard
                 </Link>
+                {user?.role === 'agent' && (
+                  <Link
+                    to="/agent"
+                    className="flex items-center gap-3 py-2 text-forest font-bold hover:text-gold"
+                    onClick={() => setMobileMenuOpen(false)}
+                  >
+                    <UserIcon className="w-5 h-5" />
+                    Agent Portal
+                  </Link>
+                )}
                 <Link
                   to={isAdmin ? '/admin' : '/admin/login'}
                   className="flex items-center gap-3 py-2 text-gold font-bold hover:text-gold-dark"
