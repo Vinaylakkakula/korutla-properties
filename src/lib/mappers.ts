@@ -38,6 +38,9 @@ export function mapAgent(row: Row | null | undefined): AgentInfo {
     languages: Array.isArray(r.languages) ? r.languages : [],
     areasCovered: Array.isArray(r.areas_covered) ? r.areas_covered : [],
     about: r.about ?? undefined,
+    officeLocation: r.office_location ?? undefined,
+    lat: r.lat != null ? Number(r.lat) : undefined,
+    lng: r.lng != null ? Number(r.lng) : undefined,
     status: r.status ?? undefined,
   };
 }

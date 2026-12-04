@@ -135,6 +135,17 @@ export const AgentProfilePage: React.FC = () => {
                   <MapPin className="w-4 h-4 text-gold" />
                   <span>{agent.areasCovered?.join(', ')}</span>
                 </div>
+                {agent.lat != null && agent.lng != null && (
+                  <a
+                    href={`https://www.google.com/maps?q=${agent.lat},${agent.lng}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 text-gold hover:underline"
+                  >
+                    <MapPin className="w-4 h-4" />
+                    <span>{agent.officeLocation || 'View Office on Maps'}</span>
+                  </a>
+                )}
               </div>
 
               {/* Direct Actions */}

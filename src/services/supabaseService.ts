@@ -127,14 +127,14 @@ export const supabaseService = {
   /**
    * Upload one image to the property-images bucket.
    *  - folder "properties": administrators only
-   *  - folder "submissions": any signed-in user, stored under their own user id
-   * Both are enforced by storage RLS (see migration 001), not by this code.
+   *  - folder "submissions" / "agents": any signed-in user, stored under their own user id
+   * Enforced by storage RLS (migrations 001 and 004), not by this code.
    */
-  async uploadPropertyImage(file: File, folder: 'properties' | 'submissions' = 'properties'): Promise<string> {
+  async uploadPropertyImage(file: File, folder: 'properties' | 'submissions' | 'agents' = 'properties'): Promise<string> {
     if (!ALLOWED_IMAGE_TYPES.includes(file.type)) throw new Error('Only JPG, PNG or WebP images are allowed.');
     if (file.size > MAX_IMAGE_BYTES) throw new Error('Each image must be 5 MB or smaller.');
     const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
-    const prefix = folder === 'submissions' ? `submissions/${await currentUserId()}` : 'properties';
+    const prefix = folder === 'properties' ? 'properties' : `${folder}/${await currentUserId()}`;
     const path = `${prefix}/${crypto.randomUUID()}.${ext}`;
     const { error } = await supabase.storage.from('property-images').upload(path, file, {
       cacheControl: '31536000',
@@ -322,13 +322,27 @@ export const supabaseService = {
   },
 
   /** Direct self-registration: creates an approved agent account for the signed-in user. */
-  async registerAsAgent(input: { name: string; phone: string; experience: string; areas: string[]; about: string }): Promise<void> {
+  async registerAsAgent(input: {
+    name: string;
+    phone: string;
+    experience: string;
+    areas: string[];
+    about: string;
+    photo?: string;
+    officeLocation?: string;
+    lat?: number;
+    lng?: number;
+  }): Promise<void> {
     const { error } = await supabase.rpc('register_as_agent', {
       p_name: input.name,
       p_phone: input.phone,
       p_experience: input.experience,
       p_areas: input.areas,
       p_about: input.about,
+      p_photo: input.photo ?? '',
+      p_office_location: input.officeLocation ?? '',
+      p_lat: input.lat ?? null,
+      p_lng: input.lng ?? null,
     });
     if (error) throw toError(error);
   },

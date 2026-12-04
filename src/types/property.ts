@@ -40,6 +40,9 @@ export interface AgentInfo {
   languages?: string[];
   areasCovered?: string[];
   about?: string;
+  officeLocation?: string;
+  lat?: number;
+  lng?: number;
 }
 
 export interface PlotDetails {
