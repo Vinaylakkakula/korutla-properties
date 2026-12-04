@@ -14,12 +14,13 @@ import {
   List,
   Map as MapIcon,
 } from 'lucide-react';
-import { properties } from '../data/properties';
+import { propertyService } from '../services/propertyService';
 import { Property } from '../types/property';
 import PropertyCard from '../components/ui/PropertyCard';
 import Button from '../components/ui/Button';
 
 export const MapSearchPage: React.FC = () => {
+  const properties = propertyService.getAllProperties();
   const [selectedProperty, setSelectedProperty] = useState<Property | null>(properties[0]);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileTab, setMobileTab] = useState<'map' | 'list'>('map');

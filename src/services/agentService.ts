@@ -1,24 +1,26 @@
 import { AgentInfo, Property, Review } from '../types/property';
-import { agents } from '../data/agents';
-import { properties } from '../data/properties';
-import { reviews } from '../data/reviews';
+import { propertyService } from './propertyService';
+import { supabase } from '../lib/supabase';
+import { mapAgent } from '../lib/mappers';
 
 export const agentService = {
-  getAllAgents: (): AgentInfo[] => {
-    return [...agents];
-  },
+  getAllAgents: (): AgentInfo[] => propertyService.getAgents(),
 
-  getAgentById: (id: string): AgentInfo | undefined => {
-    return agents.find((a) => a.id === id);
-  },
+  getAgentById: (id: string): AgentInfo | undefined => propertyService.getAgents().find((a) => a.id === id),
 
-  getAgentProperties: (agentId: string): Property[] => {
-    return properties.filter((p) => p.agent.id === agentId);
-  },
+  getAgentProperties: (agentId: string): Property[] =>
+    propertyService.getAllProperties().filter((p) => p.agent.id === agentId),
 
+  /** Approved reviews written about this agent's properties. */
   getAgentReviews: (agentId: string): Review[] => {
-    // Return reviews matching the agent or sample relevant reviews
-    return reviews.slice(0, 3);
+    const ids = new Set(agentService.getAgentProperties(agentId).map((p) => p.id));
+    return propertyService.getReviews().filter((r) => ids.has(r.propertyId));
+  },
+
+  /** Phone/email are hidden from anonymous users by the database; signed-in users get them here. */
+  async loadContact(agentId: string): Promise<AgentInfo | null> {
+    const { data, error } = await supabase.from('agents').select('*').eq('id', agentId).maybeSingle();
+    if (error) throw error;
+    return data ? mapAgent(data) : null;
   },
 };
-

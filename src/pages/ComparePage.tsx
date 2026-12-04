@@ -1,12 +1,13 @@
 import React from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { Scale, X, Plus, CheckCircle2, ChevronRight, Check } from 'lucide-react';
-import { properties } from '../data/properties';
+import { propertyService } from '../services/propertyService';
 import { formatArea } from '../utils/format';
 import { useFavorites } from '../context/FavoritesContext';
 import Button from '../components/ui/Button';
 
 export const ComparePage: React.FC = () => {
+  const properties = propertyService.getAllProperties();
   const [searchParams] = useSearchParams();
   const { compareList, removeFromCompare, clearCompare } = useFavorites();
 

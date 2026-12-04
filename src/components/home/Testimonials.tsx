@@ -1,16 +1,19 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Star, Quote } from 'lucide-react';
-import { reviews } from '../../data/reviews';
+import { propertyService } from '../../services/propertyService';
 import SectionHeading from '../ui/SectionHeading';
 
 export const Testimonials: React.FC = () => {
+  const reviews = propertyService.getReviews().slice(0, 6);
+  // Only real, admin-approved reviews are shown. No reviews yet -> no section.
+  if (reviews.length === 0) return null;
   return (
     <section className="py-20 lg:py-28 bg-ivory">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <SectionHeading
           title="Customer Testimonials"
-          subtitle="Real stories from families, land investors, and NRIs who found their future with Korutla Properties."
+          subtitle="What buyers and renters say about their experience."
           align="center"
         />
 

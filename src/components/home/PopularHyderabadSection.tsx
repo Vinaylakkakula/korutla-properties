@@ -2,19 +2,20 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { MapPin, ArrowRight } from 'lucide-react';
-import { korutlaLocalities, LocalityInfo } from '../../data/locations';
+import { LocalityInfo } from '../../data/locations';
 import { supabaseService } from '../../services/supabaseService';
 import SectionHeading from '../ui/SectionHeading';
 
 export const PopularKorutlaSection: React.FC = () => {
-  const [localities, setLocalities] = useState<LocalityInfo[]>(korutlaLocalities);
+  const [localities, setLocalities] = useState<LocalityInfo[]>([]);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     supabaseService.getLocalities().then((data) => {
       if (data && data.length > 0) {
         setLocalities(data);
       }
-    }).catch(() => {});
+    }).catch((e: unknown) => setLoadError(e instanceof Error ? e.message : 'Could not load areas.'));
   }, []);
 
   return (
@@ -27,6 +28,11 @@ export const PopularKorutlaSection: React.FC = () => {
           viewAllText="Explore Korutla Hub"
         />
 
+        {loadError && (
+          <p role="alert" className="mb-6 text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-4">
+            {loadError}
+          </p>
+        )}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
           {localities.map((loc, idx) => (
             <motion.div

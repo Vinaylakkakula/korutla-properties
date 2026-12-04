@@ -2,19 +2,21 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { MapPin, ArrowRight, Building, Compass } from 'lucide-react';
-import { cities, korutlaLocalities, LocalityInfo } from '../data/locations';
+import { cities, LocalityInfo } from '../data/locations';
 import { supabaseService } from '../services/supabaseService';
+import { propertyService } from '../services/propertyService';
 import SectionHeading from '../components/ui/SectionHeading';
 
 export const LocationsPage: React.FC = () => {
-  const [localities, setLocalities] = useState<LocalityInfo[]>(korutlaLocalities);
+  const [localities, setLocalities] = useState<LocalityInfo[]>([]);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     supabaseService.getLocalities().then((data) => {
       if (data && data.length > 0) {
         setLocalities(data);
       }
-    }).catch(() => {});
+    }).catch((e: unknown) => setLoadError(e instanceof Error ? e.message : 'Could not load areas.'));
   }, []);
 
   return (
@@ -42,7 +44,12 @@ export const LocationsPage: React.FC = () => {
             subtitle="Explore high-growth residential colonies, prime market roads, and peaceful outskirts."
           />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          {loadError && (
+          <p role="alert" className="mb-6 text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-4">
+            {loadError}
+          </p>
+        )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {localities.map((loc, idx) => (
               <motion.div
                 key={loc.slug}
@@ -123,7 +130,7 @@ export const LocationsPage: React.FC = () => {
 
                   <div className="absolute top-3 right-3 text-white">
                     <span className="text-[10px] font-bold bg-white/20 backdrop-blur-md px-2.5 py-1 rounded-full uppercase tracking-wider">
-                      {city.propertyCount} Listings
+                      {propertyService.getPropertiesByCity(city.name).length} Listings
                     </span>
                   </div>
 

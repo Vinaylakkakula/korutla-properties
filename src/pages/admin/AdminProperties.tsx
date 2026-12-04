@@ -1,677 +1,844 @@
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  Building,
+  Ban,
+  BadgeCheck,
+  Check,
+  Crown,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  ImagePlus,
+  Pencil,
   PlusCircle,
-  Search,
-  CheckCircle2,
+  Sparkles,
   Star,
   Trash2,
-  ExternalLink,
-  MapPin,
-  IndianRupee,
-  Eye,
-  Edit2,
-  Save,
   X,
-  Sparkles,
 } from 'lucide-react';
 import { supabaseService } from '../../services/supabaseService';
-import { Property, PropertyCategory, FacingType } from '../../types/property';
+import { propertyService } from '../../services/propertyService';
+import { AgentInfo, FacingType, FurnishingType, Property, PropertyCategory, PublishStatus } from '../../types/property';
+import { LocalityInfo } from '../../data/locations';
 import { formatPrice } from '../../utils/format';
 import { useToast } from '../../context/ToastContext';
+import { useAsync } from '../../hooks/useAsync';
+import { ErrorBlock, LoadingBlock } from '../../components/common/AsyncState';
+import {
+  Card,
+  ConfirmDialog,
+  FilterSelect,
+  PageHeader,
+  Pagination,
+  Pill,
+  SearchBox,
+  Table,
+  Td,
+  paginate,
+  statusTone,
+} from '../../components/admin/kit';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
 import Modal from '../../components/ui/Modal';
+import Select from '../../components/ui/Select';
 import Textarea from '../../components/ui/Textarea';
+
+const PAGE_SIZE = 10;
+
+const CATEGORIES: { value: PropertyCategory; label: string }[] = [
+  { value: 'independent-house', label: 'Independent House' },
+  { value: 'villa', label: 'Villa' },
+  { value: 'apartment', label: 'Apartment' },
+  { value: 'gated-community-apartment', label: 'Gated Community Apartment' },
+  { value: 'residential-plot', label: 'Residential Plot' },
+  { value: 'open-plot', label: 'Open Plot' },
+  { value: 'commercial-property', label: 'Commercial Property' },
+  { value: 'commercial-plot', label: 'Commercial Plot' },
+  { value: 'farm-land', label: 'Farm Land' },
+  { value: 'agricultural-land', label: 'Agricultural Land' },
+];
+const LAND = ['residential-plot', 'open-plot', 'apartment-development-plot', 'commercial-plot', 'farm-land', 'agricultural-land'];
+const FACINGS: FacingType[] = ['north', 'south', 'east', 'west', 'north-east', 'north-west', 'south-east', 'south-west'];
+const FURNISHING: FurnishingType[] = ['furnished', 'semi-furnished', 'unfurnished'];
+
+interface FormState {
+  title: string;
+  description: string;
+  price: string;
+  listingType: 'sale' | 'rent';
+  category: PropertyCategory;
+  bedrooms: string;
+  bathrooms: string;
+  builtUpArea: string;
+  plotArea: string;
+  area: string;
+  areaUnit: Property['areaUnit'];
+  facing: string;
+  floor: string;
+  totalFloors: string;
+  furnishing: string;
+  parking: string;
+  amenities: string;
+  address: string;
+  locality: string;
+  city: string;
+  lat: string;
+  lng: string;
+  agentId: string;
+  images: string[];
+  status: Property['status'];
+  publishStatus: PublishStatus;
+  isFeatured: boolean;
+  isPremium: boolean;
+  isVerified: boolean;
+  deposit: string;
+}
+
+const EMPTY: FormState = {
+  title: '',
+  description: '',
+  price: '',
+  listingType: 'sale',
+  category: 'independent-house',
+  bedrooms: '',
+  bathrooms: '',
+  builtUpArea: '',
+  plotArea: '',
+  area: '',
+  areaUnit: 'sqft',
+  facing: '',
+  floor: '',
+  totalFloors: '',
+  furnishing: '',
+  parking: '',
+  amenities: '',
+  address: '',
+  locality: 'Korutla Town',
+  city: 'Korutla',
+  lat: '',
+  lng: '',
+  agentId: '',
+  images: [],
+  status: 'available',
+  publishStatus: 'published',
+  isFeatured: false,
+  isPremium: false,
+  isVerified: false,
+  deposit: '',
+};
+
+const num = (v: string): number | undefined => (v.trim() === '' || Number.isNaN(Number(v)) ? undefined : Number(v));
+
+function toForm(p: Property): FormState {
+  return {
+    title: p.title,
+    description: p.description,
+    price: String(p.price),
+    listingType: p.listingType,
+    category: p.category,
+    bedrooms: p.bedrooms != null ? String(p.bedrooms) : '',
+    bathrooms: p.bathrooms != null ? String(p.bathrooms) : '',
+    builtUpArea: p.builtUpArea != null ? String(p.builtUpArea) : '',
+    plotArea: p.plotArea != null ? String(p.plotArea) : '',
+    area: String(p.area),
+    areaUnit: p.areaUnit,
+    facing: p.facing ?? '',
+    floor: p.floor != null ? String(p.floor) : '',
+    totalFloors: p.totalFloors != null ? String(p.totalFloors) : '',
+    furnishing: p.furnishing ?? '',
+    parking: p.parking != null ? String(p.parking) : '',
+    amenities: p.amenities.join(', '),
+    address: p.location.address,
+    locality: p.location.locality,
+    city: p.location.city,
+    lat: p.location.lat != null ? String(p.location.lat) : '',
+    lng: p.location.lng != null ? String(p.location.lng) : '',
+    agentId: p.agent.id,
+    images: p.images,
+    status: p.status,
+    publishStatus: p.publishStatus ?? 'published',
+    isFeatured: p.isFeatured,
+    isPremium: p.isPremium,
+    isVerified: p.isVerified,
+    deposit: p.deposit != null ? String(p.deposit) : '',
+  };
+}
+
+function validate(f: FormState): string | null {
+  if (f.title.trim().length < 5) return 'Title must be at least 5 characters.';
+  if (f.description.trim().length < 20) return 'Description must be at least 20 characters.';
+  const price = num(f.price);
+  if (!price || price <= 0) return 'Enter a valid price greater than 0.';
+  const area = num(f.area);
+  if (!area || area <= 0) return 'Enter a valid area greater than 0.';
+  if (!f.locality.trim() || !f.city.trim()) return 'City and locality are required.';
+  if (!f.address.trim()) return 'Address is required.';
+  if (f.images.length === 0) return 'Upload at least one image.';
+  const lat = num(f.lat);
+  const lng = num(f.lng);
+  if (f.lat && (lat === undefined || lat < -90 || lat > 90)) return 'Latitude must be between -90 and 90.';
+  if (f.lng && (lng === undefined || lng < -180 || lng > 180)) return 'Longitude must be between -180 and 180.';
+  if (!LAND.includes(f.category)) {
+    if (f.bedrooms && (num(f.bedrooms) === undefined || Number(f.bedrooms) < 0)) return 'Bedrooms must be a positive number.';
+    if (f.bathrooms && (num(f.bathrooms) === undefined || Number(f.bathrooms) < 0)) return 'Bathrooms must be a positive number.';
+  }
+  return null;
+}
+
+type SortKey = 'newest' | 'price-asc' | 'price-desc' | 'title';
 
 export const AdminProperties: React.FC = () => {
   const { addToast } = useToast();
-  const [properties, setProperties] = useState<Property[]>([]);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [localityFilter, setLocalityFilter] = useState('all');
-  const [loading, setLoading] = useState(true);
+  const [params, setParams] = useSearchParams();
+  const fileRef = useRef<HTMLInputElement>(null);
 
-  // Modal State for Edit / Add
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isEditing, setIsEditing] = useState(false);
-  const [selectedPropertyId, setSelectedPropertyId] = useState('');
-
-  // Form Fields
-  const [editTitle, setEditTitle] = useState('');
-  const [editPrice, setEditPrice] = useState('18500000');
-  const [editPriceFormatted, setEditPriceFormatted] = useState('₹1.85 Cr');
-  const [editCategory, setEditCategory] = useState<PropertyCategory>('independent-house');
-  const [editListingType, setEditListingType] = useState<'sale' | 'rent'>('sale');
-  const [editLocality, setEditLocality] = useState('Gandhi Nagar');
-  const [editArea, setEditArea] = useState('2400');
-  const [editAreaUnit, setEditAreaUnit] = useState('sqft');
-  const [editBedrooms, setEditBedrooms] = useState('3');
-  const [editBathrooms, setEditBathrooms] = useState('3');
-  const [editFacing, setEditFacing] = useState<FacingType>('east');
-  const [editStatus, setEditStatus] = useState<Property['status']>('available');
-  const [editCoverImage, setEditCoverImage] = useState('');
-  const [editDescription, setEditDescription] = useState('');
-  const [editIsVerified, setEditIsVerified] = useState(true);
-  const [editIsFeatured, setEditIsFeatured] = useState(false);
-
-  const fetchProperties = async () => {
-    try {
-      const data = await supabaseService.getProperties();
-      setProperties(data);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchProperties();
+  const { data, loading, error, reload } = useAsync(async () => {
+    const [properties, agents, localities] = await Promise.all([
+      supabaseService.getProperties(),
+      supabaseService.getAgents(),
+      supabaseService.getLocalities(),
+    ]);
+    return { properties, agents, localities };
   }, []);
 
-  const openCreateModal = () => {
-    setIsEditing(false);
-    setSelectedPropertyId('');
-    setEditTitle('');
-    setEditPrice('12500000');
-    setEditPriceFormatted('₹1.25 Cr');
-    setEditCategory('independent-house');
-    setEditListingType('sale');
-    setEditLocality('Gandhi Nagar');
-    setEditArea('2000');
-    setEditAreaUnit('sqft');
-    setEditBedrooms('3');
-    setEditBathrooms('3');
-    setEditFacing('east');
-    setEditStatus('available');
-    setEditCoverImage('https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=1200&q=80');
-    setEditDescription('Beautiful, 100% Vastu-compliant property in a prime Korutla location with clear title and municipal water.');
-    setEditIsVerified(true);
-    setEditIsFeatured(false);
-    setIsModalOpen(true);
+  const [search, setSearch] = useState(params.get('q') ?? '');
+  const [publishFilter, setPublishFilter] = useState(params.get('publish') ?? 'all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [listingFilter, setListingFilter] = useState('all');
+  const [sort, setSort] = useState<SortKey>('newest');
+  const [page, setPage] = useState(1);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<FormState>(EMPTY);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<Property | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [rejectTarget, setRejectTarget] = useState<Property | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const properties = data?.properties ?? [];
+  const agents: AgentInfo[] = data?.agents ?? [];
+  const localities: LocalityInfo[] = data?.localities ?? [];
+
+  const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
+
+  const openNew = useCallback(() => {
+    setEditingId(null);
+    setForm({ ...EMPTY, agentId: agents[0]?.id ?? '' });
+    setFormError('');
+    setFormOpen(true);
+  }, [agents]);
+
+  // "?new=1" (from the dashboard quick action) opens the form once data is ready.
+  useEffect(() => {
+    if (data && params.get('new') === '1') {
+      openNew();
+      const next = new URLSearchParams(params);
+      next.delete('new');
+      setParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
+
+  const openEdit = (p: Property) => {
+    setEditingId(p.id);
+    setForm(toForm(p));
+    setFormError('');
+    setFormOpen(true);
   };
 
-  const openEditModal = (p: Property) => {
-    setIsEditing(true);
-    setSelectedPropertyId(p.id);
-    setEditTitle(p.title);
-    setEditPrice(String(p.price));
-    setEditPriceFormatted(p.priceFormatted);
-    setEditCategory(p.category);
-    setEditListingType(p.listingType);
-    setEditLocality(p.location.locality);
-    setEditArea(String(p.area));
-    setEditAreaUnit(p.areaUnit);
-    setEditBedrooms(p.bedrooms ? String(p.bedrooms) : '3');
-    setEditBathrooms(p.bathrooms ? String(p.bathrooms) : '2');
-    setEditFacing(p.facing || 'east');
-    setEditStatus(p.status || 'available');
-    setEditCoverImage(p.coverImage || (p.images && p.images[0]) || '');
-    setEditDescription(p.description);
-    setEditIsVerified(p.isVerified);
-    setEditIsFeatured(p.isFeatured);
-    setIsModalOpen(true);
-  };
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    let list = properties.filter((p) => {
+      if (q && !`${p.title} ${p.location.locality} ${p.location.city} ${p.id}`.toLowerCase().includes(q)) return false;
+      if (publishFilter !== 'all' && (p.publishStatus ?? 'published') !== publishFilter) return false;
+      if (statusFilter !== 'all' && p.status !== statusFilter) return false;
+      if (listingFilter !== 'all' && p.listingType !== listingFilter) return false;
+      return true;
+    });
+    list = [...list].sort((a, b) => {
+      switch (sort) {
+        case 'price-asc':
+          return a.price - b.price;
+        case 'price-desc':
+          return b.price - a.price;
+        case 'title':
+          return a.title.localeCompare(b.title);
+        default:
+          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      }
+    });
+    return list;
+  }, [properties, search, publishFilter, statusFilter, listingFilter, sort]);
 
-  const handlePriceNumberChange = (raw: string) => {
-    setEditPrice(raw);
-    const num = Number(raw) || 0;
-    if (num >= 10000000) {
-      setEditPriceFormatted(`₹${(num / 10000000).toFixed(2).replace(/\.00$/, '')} Cr`);
-    } else if (num >= 100000) {
-      setEditPriceFormatted(`₹${(num / 100000).toFixed(2).replace(/\.00$/, '')} Lakhs`);
-    } else {
-      setEditPriceFormatted(`₹${num.toLocaleString('en-IN')}`);
+  useEffect(() => setPage(1), [search, publishFilter, statusFilter, listingFilter, sort]);
+
+  /** Run one update; report success only after the database confirmed it. */
+  const patch = async (p: Property, updates: Partial<Property>, okMessage: string) => {
+    setBusyId(p.id);
+    try {
+      await supabaseService.updateProperty(p.id, updates);
+      addToast(okMessage, 'success');
+      reload();
+      void propertyService.refresh().catch((e) => console.warn('Public catalogue refresh failed', e));
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : 'Update failed.', 'error');
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const handleSaveProperty = async (e: React.FormEvent) => {
+  const handleUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    const urls: string[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        urls.push(await supabaseService.uploadPropertyImage(file));
+      } catch (e) {
+        addToast(`${file.name}: ${e instanceof Error ? e.message : 'upload failed'}`, 'error');
+      }
+    }
+    if (urls.length) {
+      setForm((f) => ({ ...f, images: [...f.images, ...urls] }));
+      addToast(`Uploaded ${urls.length} image${urls.length > 1 ? 's' : ''}.`, 'success');
+    }
+    setUploading(false);
+    if (fileRef.current) fileRef.current.value = '';
+  };
+
+  const removeImage = (idx: number) => setForm((f) => ({ ...f, images: f.images.filter((_, i) => i !== idx) }));
+  const makeCover = (idx: number) =>
+    setForm((f) => {
+      const imgs = [...f.images];
+      const [picked] = imgs.splice(idx, 1);
+      return { ...f, images: [picked, ...imgs] };
+    });
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editTitle) {
-      addToast('Please enter a property title', 'error');
+    const problem = validate(form);
+    if (problem) {
+      setFormError(problem);
       return;
     }
-
-    const payload: Partial<Property> = {
-      title: editTitle,
-      price: Number(editPrice) || 5000000,
-      priceFormatted: editPriceFormatted,
-      category: editCategory,
-      listingType: editListingType,
+    setFormError('');
+    const price = Number(form.price);
+    const agent = agents.find((a) => a.id === form.agentId);
+    const isLand = LAND.includes(form.category);
+    const payload: Omit<Property, 'id' | 'createdAt'> = {
+      title: form.title.trim(),
+      description: form.description.trim(),
+      price,
+      priceFormatted: formatPrice(price, form.listingType === 'rent' ? 'monthly' : 'total'),
+      priceUnit: form.listingType === 'rent' ? 'monthly' : 'total',
+      listingType: form.listingType,
+      propertyType: form.category,
+      category: form.category,
       location: {
-        city: 'Korutla',
+        city: form.city.trim(),
         state: 'Telangana',
-        locality: editLocality,
-        address: `${editLocality}, Korutla - 505326`,
-        lat: 18.8208,
-        lng: 78.7118,
+        locality: form.locality.trim(),
+        address: form.address.trim(),
+        lat: num(form.lat),
+        lng: num(form.lng),
       },
-      area: Number(editArea) || 1200,
-      areaUnit: editAreaUnit as any,
-      bedrooms: Number(editBedrooms) || undefined,
-      bathrooms: Number(editBathrooms) || undefined,
-      facing: editFacing,
-      status: editStatus,
-      coverImage: editCoverImage || 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=1200&q=80',
-      images: [editCoverImage || 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=1200&q=80'],
-      description: editDescription,
-      isVerified: editIsVerified,
-      isFeatured: editIsFeatured,
+      bedrooms: isLand ? undefined : num(form.bedrooms),
+      bathrooms: isLand ? undefined : num(form.bathrooms),
+      area: Number(form.area),
+      areaUnit: form.areaUnit,
+      builtUpArea: num(form.builtUpArea),
+      plotArea: num(form.plotArea),
+      facing: (form.facing || undefined) as FacingType | undefined,
+      floor: isLand ? undefined : num(form.floor),
+      totalFloors: isLand ? undefined : num(form.totalFloors),
+      furnishing: (form.furnishing || undefined) as FurnishingType | undefined,
+      parking: num(form.parking),
+      amenities: form.amenities.split(',').map((a) => a.trim()).filter(Boolean),
+      images: form.images,
+      coverImage: form.images[0],
+      isVerified: form.isVerified,
+      isFeatured: form.isFeatured,
+      isPremium: form.isPremium,
+      isNew: true,
+      agent: agent ?? { id: '', name: '', phone: '', email: '', photo: '', isVerified: false },
+      status: form.status,
+      publishStatus: form.publishStatus,
+      deposit: form.listingType === 'rent' ? num(form.deposit) : undefined,
     };
-
-    if (isEditing && selectedPropertyId) {
-      await supabaseService.updateProperty(selectedPropertyId, payload);
-      setProperties((prev) =>
-        prev.map((item) =>
-          item.id === selectedPropertyId ? ({ ...item, ...payload } as Property) : item
-        )
-      );
-      addToast(`Property "${editTitle}" updated successfully!`, 'success');
-    } else {
-      const created = await supabaseService.createProperty({
-        ...payload,
-        propertyType: 'residential',
-        priceUnit: 'total',
-        isPremium: false,
-        isNew: true,
-        amenities: ['Power Backup', '24/7 Water', 'Clear Title'],
-        agent: {
-          id: 'agent-2',
-          name: 'Priya Reddy',
-          phone: '+91 94401 50532',
-          email: 'priya.reddy@korutlaproperties.com',
-          photo: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=200&q=80',
-          isVerified: true,
-        },
-      } as any);
-
-      setProperties((prev) => [created, ...prev]);
-      addToast(`New listing created on website!`, 'success');
-    }
-
-    setIsModalOpen(false);
-  };
-
-  const handleToggleVerified = async (p: Property) => {
-    const updated = !p.isVerified;
-    await supabaseService.updateProperty(p.id, { isVerified: updated });
-    setProperties((prev) =>
-      prev.map((item) => (item.id === p.id ? { ...item, isVerified: updated } : item))
-    );
-    addToast(`Property ${updated ? 'marked Verified' : 'unverified'}`, 'success');
-  };
-
-  const handleToggleFeatured = async (p: Property) => {
-    const updated = !p.isFeatured;
-    await supabaseService.updateProperty(p.id, { isFeatured: updated });
-    setProperties((prev) =>
-      prev.map((item) => (item.id === p.id ? { ...item, isFeatured: updated } : item))
-    );
-    addToast(`Property ${updated ? 'marked Featured' : 'unfeatured'}`, 'success');
-  };
-
-  const handleChangeStatus = async (id: string, status: Property['status']) => {
-    await supabaseService.updateProperty(id, { status });
-    setProperties((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, status } : item))
-    );
-    addToast(`Status updated to ${status}`, 'success');
-  };
-
-  const handleDelete = async (id: string, title: string) => {
-    if (window.confirm(`Are you sure you want to delete "${title}"?`)) {
-      await supabaseService.deleteProperty(id);
-      setProperties((prev) => prev.filter((item) => item.id !== id));
-      addToast('Property listing deleted successfully', 'info');
+    setSaving(true);
+    try {
+      if (editingId) {
+        // isNew is not reset on edit
+        const { isNew: _ignored, ...rest } = payload;
+        await supabaseService.updateProperty(editingId, rest);
+        addToast('Property updated.', 'success');
+      } else {
+        await supabaseService.createProperty(payload);
+        addToast('Property created.', 'success');
+      }
+      setFormOpen(false);
+      reload();
+      void propertyService.refresh().catch((err) => console.warn('Public catalogue refresh failed', err));
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Could not save the property.');
+    } finally {
+      setSaving(false);
     }
   };
 
-  const filtered = properties.filter((p) => {
-    const matchSearch =
-      p.title.toLowerCase().includes(search.toLowerCase()) ||
-      p.location.locality.toLowerCase().includes(search.toLowerCase()) ||
-      p.agent?.name?.toLowerCase().includes(search.toLowerCase());
-    const matchStatus = statusFilter === 'all' || p.status === statusFilter;
-    const matchLocality = localityFilter === 'all' || p.location.locality === localityFilter;
-    return matchSearch && matchStatus && matchLocality;
-  });
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await supabaseService.deleteProperty(deleteTarget.id);
+      addToast('Property deleted.', 'success');
+      setDeleteTarget(null);
+      reload();
+      void propertyService.refresh().catch((e) => console.warn('Public catalogue refresh failed', e));
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : 'Delete failed.', 'error');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
-  const uniqueLocalities = Array.from(new Set(properties.map((p) => p.location.locality))).filter(Boolean);
+  const confirmReject = async () => {
+    if (!rejectTarget) return;
+    if (!rejectReason.trim()) {
+      addToast('Please give a reason so the owner knows what to fix.', 'error');
+      return;
+    }
+    await patch(rejectTarget, { publishStatus: 'rejected', rejectionReason: rejectReason.trim() }, 'Property rejected.');
+    setRejectTarget(null);
+    setRejectReason('');
+  };
+
+  if (loading) return <LoadingBlock />;
+  if (error || !data) return <ErrorBlock message={error ?? 'Could not load properties.'} onRetry={reload} />;
+
+  const iconBtn = 'p-1.5 rounded-md hover:bg-neutral-100 text-charcoal/70 hover:text-forest disabled:opacity-40 cursor-pointer';
+  const isLand = LAND.includes(form.category);
 
   return (
-    <div className="space-y-6">
-      {/* Top Action Bar */}
-      <div className="bg-white rounded-3xl p-6 border border-neutral-200/80 shadow-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="font-serif text-2xl font-bold text-forest">Properties Management (CRUD)</h2>
-            <span className="bg-forest/10 text-forest text-[11px] font-bold px-2.5 py-0.5 rounded-full">
-              Full Edit & Delete Control
-            </span>
-          </div>
-          <p className="text-xs text-mutedGray font-light mt-1">
-            Total {properties.length} listings in Korutla (505326). Edit prices, descriptions, or remove anytime.
-          </p>
-        </div>
+    <div>
+      <PageHeader
+        title="Properties"
+        subtitle={`${filtered.length} of ${properties.length} properties`}
+        actions={
+          <Button variant="primary" size="sm" onClick={openNew} leftIcon={<PlusCircle className="w-4 h-4" />}>
+            Add property
+          </Button>
+        }
+      />
 
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-forest hover:bg-forest/90 text-white font-semibold text-xs transition shadow-sm cursor-pointer"
-        >
-          <PlusCircle className="w-4 h-4 text-gold" />
-          <span>+ Add New Listing</span>
-        </button>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="bg-white rounded-2xl p-4 border border-neutral-200/80 shadow-subtle flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="w-4 h-4 text-mutedGray absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by title, locality (e.g. Gandhi Nagar), or agent..."
-            className="w-full pl-10 pr-4 py-2 rounded-xl border border-neutral-200 text-xs focus:outline-none focus:border-forest"
+      <Card>
+        <div className="flex flex-wrap items-center gap-2 p-4 border-b border-neutral-100">
+          <SearchBox value={search} onChange={setSearch} placeholder="Search title, locality, ID…" />
+          <FilterSelect
+            label="Publish status"
+            value={publishFilter}
+            onChange={setPublishFilter}
+            options={[
+              { value: 'all', label: 'All publish states' },
+              { value: 'published', label: 'Published' },
+              { value: 'pending', label: 'Pending approval' },
+              { value: 'draft', label: 'Draft' },
+              { value: 'rejected', label: 'Rejected' },
+            ]}
           />
-        </div>
-
-        <div className="flex items-center gap-2">
-          <select
+          <FilterSelect
+            label="Availability"
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-neutral-200 text-xs bg-white focus:outline-none focus:border-forest"
-          >
-            <option value="all">All Statuses</option>
-            <option value="available">Available</option>
-            <option value="under-offer">Under Offer</option>
-            <option value="sold">Sold</option>
-          </select>
-
-          <select
-            value={localityFilter}
-            onChange={(e) => setLocalityFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-neutral-200 text-xs bg-white focus:outline-none focus:border-forest"
-          >
-            <option value="all">All Localities</option>
-            {uniqueLocalities.map((loc) => (
-              <option key={loc} value={loc}>
-                {loc}
-              </option>
-            ))}
-          </select>
+            onChange={setStatusFilter}
+            options={[
+              { value: 'all', label: 'All availability' },
+              { value: 'available', label: 'Available' },
+              { value: 'sold', label: 'Sold' },
+              { value: 'rented', label: 'Rented' },
+            ]}
+          />
+          <FilterSelect
+            label="Listing type"
+            value={listingFilter}
+            onChange={setListingFilter}
+            options={[
+              { value: 'all', label: 'Sale & rent' },
+              { value: 'sale', label: 'For sale' },
+              { value: 'rent', label: 'For rent' },
+            ]}
+          />
+          <FilterSelect
+            label="Sort"
+            value={sort}
+            onChange={(v) => setSort(v as SortKey)}
+            options={[
+              { value: 'newest', label: 'Newest first' },
+              { value: 'price-asc', label: 'Price: low to high' },
+              { value: 'price-desc', label: 'Price: high to low' },
+              { value: 'title', label: 'Title A–Z' },
+            ]}
+          />
         </div>
-      </div>
 
-      {/* Properties Table */}
-      <div className="bg-white rounded-3xl border border-neutral-200/80 shadow-subtle overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-neutral-50/80 border-b border-neutral-200/80 text-[11px] font-bold text-mutedGray uppercase tracking-wider">
-              <tr>
-                <th className="py-3.5 px-4">Property</th>
-                <th className="py-3.5 px-3">Price</th>
-                <th className="py-3.5 px-3">Locality</th>
-                <th className="py-3.5 px-3">Agent</th>
-                <th className="py-3.5 px-3">Status</th>
-                <th className="py-3.5 px-3 text-center">Verified</th>
-                <th className="py-3.5 px-3 text-center">Featured</th>
-                <th className="py-3.5 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-neutral-200/70">
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-8 text-center text-mutedGray">
-                    No properties match your filter criteria.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((p) => (
-                  <tr key={p.id} className="hover:bg-neutral-50/60 transition">
-                    {/* Property info */}
-                    <td className="py-3.5 px-4">
-                      <div className="flex items-center gap-3">
-                        <img
-                          src={p.coverImage || p.images[0]}
-                          alt={p.title}
-                          className="w-14 h-11 rounded-lg object-cover border border-neutral-200 shrink-0"
-                        />
-                        <div className="min-w-0 max-w-xs">
-                          <span
-                            className="font-bold text-forest hover:text-gold truncate block text-xs cursor-pointer"
-                            onClick={() => openEditModal(p)}
-                            title="Click to edit property"
-                          >
-                            {p.title}
-                          </span>
-                          <span className="text-[10px] text-mutedGray uppercase tracking-wider block">
-                            {p.category.replace(/-/g, ' ')} • {p.area} {p.areaUnit}
-                          </span>
-                        </div>
+        <Table
+          head={['Property', 'Price', 'Type', 'Publish', 'Availability', 'Flags', 'Actions']}
+          isEmpty={filtered.length === 0}
+          empty="No properties match your filters."
+        >
+          {paginate(filtered, page, PAGE_SIZE).map((p) => {
+            const ps = p.publishStatus ?? 'published';
+            const busy = busyId === p.id;
+            return (
+              <tr key={p.id} className="hover:bg-neutral-50/60">
+                <Td>
+                  <div className="flex items-center gap-3 min-w-56">
+                    <img src={p.coverImage} alt="" className="w-14 h-11 rounded-md object-cover bg-neutral-100 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-medium truncate max-w-64">{p.title}</div>
+                      <div className="text-xs text-mutedGray truncate">
+                        {p.location.locality}, {p.location.city}
                       </div>
-                    </td>
-
-                    {/* Price */}
-                    <td className="py-3.5 px-3 font-semibold text-charcoal whitespace-nowrap">
-                      {p.priceFormatted}
-                    </td>
-
-                    {/* Locality */}
-                    <td className="py-3.5 px-3 text-mutedGray whitespace-nowrap">
-                      <span className="flex items-center gap-1">
-                        <MapPin className="w-3 h-3 text-gold shrink-0" />
-                        {p.location.locality}
-                      </span>
-                    </td>
-
-                    {/* Agent */}
-                    <td className="py-3.5 px-3 whitespace-nowrap">
-                      <span className="font-medium text-forest">{p.agent?.name || 'Priya Reddy'}</span>
-                    </td>
-
-                    {/* Status */}
-                    <td className="py-3.5 px-3">
-                      <select
-                        value={p.status}
-                        onChange={(e) =>
-                          handleChangeStatus(p.id, e.target.value as Property['status'])
-                        }
-                        className="text-[11px] font-semibold rounded-lg border border-neutral-300 px-2 py-1 bg-white cursor-pointer"
-                      >
-                        <option value="available">Available</option>
-                        <option value="under-offer">Under Offer</option>
-                        <option value="sold">Sold</option>
-                      </select>
-                    </td>
-
-                    {/* Verified Toggle */}
-                    <td className="py-3.5 px-3 text-center">
+                    </div>
+                  </div>
+                </Td>
+                <Td className="whitespace-nowrap tabular-nums">{p.priceFormatted}</Td>
+                <Td className="capitalize">{p.listingType}</Td>
+                <Td>
+                  <Pill tone={statusTone(ps)}>{ps}</Pill>
+                </Td>
+                <Td>
+                  <select
+                    value={p.status}
+                    disabled={busy}
+                    aria-label={`Availability of ${p.title}`}
+                    onChange={(e) => patch(p, { status: e.target.value as Property['status'] }, `Marked as ${e.target.value}.`)}
+                    className="text-xs rounded-md border border-neutral-200 px-1.5 py-1 bg-white capitalize"
+                  >
+                    <option value="available">available</option>
+                    <option value="sold">sold</option>
+                    <option value="rented">rented</option>
+                  </select>
+                </Td>
+                <Td>
+                  <div className="flex gap-1">
+                    <button
+                      title={p.isFeatured ? 'Remove featured' : 'Mark featured'}
+                      disabled={busy}
+                      onClick={() => patch(p, { isFeatured: !p.isFeatured }, p.isFeatured ? 'Removed from featured.' : 'Marked as featured.')}
+                      className={`${iconBtn} ${p.isFeatured ? '!text-amber-600 bg-amber-50' : ''}`}
+                      aria-pressed={p.isFeatured}
+                      aria-label="Toggle featured"
+                    >
+                      <Star className="w-4 h-4" />
+                    </button>
+                    <button
+                      title={p.isPremium ? 'Remove premium' : 'Mark premium'}
+                      disabled={busy}
+                      onClick={() => patch(p, { isPremium: !p.isPremium }, p.isPremium ? 'Removed premium.' : 'Marked as premium.')}
+                      className={`${iconBtn} ${p.isPremium ? '!text-purple-600 bg-purple-50' : ''}`}
+                      aria-pressed={p.isPremium}
+                      aria-label="Toggle premium"
+                    >
+                      <Crown className="w-4 h-4" />
+                    </button>
+                    <button
+                      title={p.isVerified ? 'Remove verified' : 'Mark verified'}
+                      disabled={busy}
+                      onClick={() => patch(p, { isVerified: !p.isVerified }, p.isVerified ? 'Verification removed.' : 'Marked as verified.')}
+                      className={`${iconBtn} ${p.isVerified ? '!text-emerald-600 bg-emerald-50' : ''}`}
+                      aria-pressed={p.isVerified}
+                      aria-label="Toggle verified"
+                    >
+                      <BadgeCheck className="w-4 h-4" />
+                    </button>
+                  </div>
+                </Td>
+                <Td>
+                  <div className="flex items-center gap-0.5">
+                    {ps === 'pending' && (
+                      <>
+                        <button
+                          title="Approve & publish"
+                          aria-label="Approve and publish"
+                          disabled={busy}
+                          onClick={() => patch(p, { publishStatus: 'published', rejectionReason: '' }, 'Property approved and published.')}
+                          className={`${iconBtn} !text-emerald-600`}
+                        >
+                          <Check className="w-4 h-4" />
+                        </button>
+                        <button
+                          title="Reject"
+                          aria-label="Reject"
+                          disabled={busy}
+                          onClick={() => setRejectTarget(p)}
+                          className={`${iconBtn} !text-red-600`}
+                        >
+                          <Ban className="w-4 h-4" />
+                        </button>
+                      </>
+                    )}
+                    {ps === 'published' && (
                       <button
-                        type="button"
-                        onClick={() => handleToggleVerified(p)}
-                        className={`p-1.5 rounded-lg transition cursor-pointer ${
-                          p.isVerified
-                            ? 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100'
-                            : 'bg-neutral-100 text-neutral-400 hover:text-neutral-600'
-                        }`}
-                        title={p.isVerified ? 'Click to Unverify' : 'Click to Verify'}
+                        title="Unpublish"
+                        aria-label="Unpublish"
+                        disabled={busy}
+                        onClick={() => patch(p, { publishStatus: 'draft' }, 'Property unpublished.')}
+                        className={iconBtn}
                       >
-                        <CheckCircle2 className="w-4 h-4" />
+                        <EyeOff className="w-4 h-4" />
                       </button>
-                    </td>
-
-                    {/* Featured Toggle */}
-                    <td className="py-3.5 px-3 text-center">
+                    )}
+                    {(ps === 'draft' || ps === 'rejected') && (
                       <button
-                        type="button"
-                        onClick={() => handleToggleFeatured(p)}
-                        className={`p-1.5 rounded-lg transition cursor-pointer ${
-                          p.isFeatured
-                            ? 'bg-amber-50 text-amber-500 hover:bg-amber-100'
-                            : 'bg-neutral-100 text-neutral-400 hover:text-neutral-600'
-                        }`}
-                        title={p.isFeatured ? 'Featured listing' : 'Not featured'}
+                        title="Publish"
+                        aria-label="Publish"
+                        disabled={busy}
+                        onClick={() => patch(p, { publishStatus: 'published', rejectionReason: '' }, 'Property published.')}
+                        className={`${iconBtn} !text-emerald-600`}
                       >
-                        <Star className={`w-4 h-4 ${p.isFeatured ? 'fill-amber-500' : ''}`} />
+                        <Eye className="w-4 h-4" />
                       </button>
-                    </td>
+                    )}
+                    <Link to={`/property/${p.id}`} target="_blank" title="View on website" aria-label="View on website" className={iconBtn}>
+                      <ExternalLink className="w-4 h-4" />
+                    </Link>
+                    <button title="Edit" aria-label="Edit" onClick={() => openEdit(p)} className={iconBtn}>
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button title="Delete" aria-label="Delete" onClick={() => setDeleteTarget(p)} className={`${iconBtn} !text-red-600`}>
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </Td>
+              </tr>
+            );
+          })}
+        </Table>
+        <Pagination page={page} pageSize={PAGE_SIZE} total={filtered.length} onPage={setPage} />
+      </Card>
 
-                    {/* Actions */}
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
-                      {/* EDIT BUTTON */}
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(p)}
-                        className="p-1.5 rounded-lg border border-neutral-300 text-forest hover:bg-forest/5 inline-block cursor-pointer"
-                        title="Edit Property Listing"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
+      {/* Add / edit form */}
+      <Modal isOpen={formOpen} onClose={() => !saving && setFormOpen(false)} title={editingId ? 'Edit property' : 'Add property'} size="xl">
+        <form onSubmit={handleSave} className="space-y-5" noValidate>
+          {formError && (
+            <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
+              {formError}
+            </div>
+          )}
+
+          <Input label="Title *" value={form.title} onChange={(e) => set('title', e.target.value)} maxLength={140} />
+          <Textarea label="Description *" rows={4} value={form.description} onChange={(e) => set('description', e.target.value)} />
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <Select label="Listing type" value={form.listingType} onChange={(e) => set('listingType', e.target.value as 'sale' | 'rent')}>
+              <option value="sale">For sale</option>
+              <option value="rent">For rent</option>
+            </Select>
+            <Select label="Category" value={form.category} onChange={(e) => set('category', e.target.value as PropertyCategory)}>
+              {CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </Select>
+            <Input
+              label={form.listingType === 'rent' ? 'Rent per month (₹) *' : 'Price (₹) *'}
+              type="number"
+              min={0}
+              value={form.price}
+              onChange={(e) => set('price', e.target.value)}
+            />
+            {form.listingType === 'rent' && <Input label="Deposit (₹)" type="number" min={0} value={form.deposit} onChange={(e) => set('deposit', e.target.value)} />}
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <Input label="Area *" type="number" min={0} value={form.area} onChange={(e) => set('area', e.target.value)} />
+            <Select label="Area unit" value={form.areaUnit} onChange={(e) => set('areaUnit', e.target.value as Property['areaUnit'])}>
+              <option value="sqft">sq.ft</option>
+              <option value="sqyd">sq.yd</option>
+              <option value="acres">acres</option>
+              <option value="guntas">guntas</option>
+            </Select>
+            <Input label="Built-up area" type="number" min={0} value={form.builtUpArea} onChange={(e) => set('builtUpArea', e.target.value)} />
+            <Input label="Plot area" type="number" min={0} value={form.plotArea} onChange={(e) => set('plotArea', e.target.value)} />
+          </div>
+
+          {!isLand && (
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+              <Input label="Bedrooms" type="number" min={0} value={form.bedrooms} onChange={(e) => set('bedrooms', e.target.value)} />
+              <Input label="Bathrooms" type="number" min={0} value={form.bathrooms} onChange={(e) => set('bathrooms', e.target.value)} />
+              <Input label="Floor" type="number" min={0} value={form.floor} onChange={(e) => set('floor', e.target.value)} />
+              <Input label="Total floors" type="number" min={0} value={form.totalFloors} onChange={(e) => set('totalFloors', e.target.value)} />
+              <Select label="Furnishing" value={form.furnishing} onChange={(e) => set('furnishing', e.target.value)}>
+                <option value="">—</option>
+                {FURNISHING.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <Select label="Facing" value={form.facing} onChange={(e) => set('facing', e.target.value)}>
+              <option value="">—</option>
+              {FACINGS.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </Select>
+            <Input label="Parking spaces" type="number" min={0} value={form.parking} onChange={(e) => set('parking', e.target.value)} />
+            <div className="col-span-2">
+              <Input label="Amenities (comma separated)" value={form.amenities} onChange={(e) => set('amenities', e.target.value)} placeholder="Borewell, CCTV, Power backup" />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <Input label="Address *" value={form.address} onChange={(e) => set('address', e.target.value)} />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold uppercase tracking-wider text-charcoal/80 block mb-1.5" htmlFor="loc-select">
+                  Locality *
+                </label>
+                <input
+                  id="loc-select"
+                  list="locality-options"
+                  value={form.locality}
+                  onChange={(e) => set('locality', e.target.value)}
+                  className="w-full bg-white border border-neutral-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-forest focus:ring-2 focus:ring-forest/10"
+                />
+                <datalist id="locality-options">
+                  {localities.map((l) => (
+                    <option key={l.slug} value={l.name} />
+                  ))}
+                </datalist>
+              </div>
+              <Input label="City *" value={form.city} onChange={(e) => set('city', e.target.value)} />
+            </div>
+            <Input label="Latitude" value={form.lat} onChange={(e) => set('lat', e.target.value)} placeholder="18.8208" />
+            <Input label="Longitude" value={form.lng} onChange={(e) => set('lng', e.target.value)} placeholder="78.7118" />
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <Select label="Assigned agent" value={form.agentId} onChange={(e) => set('agentId', e.target.value)}>
+              <option value="">Unassigned</option>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </Select>
+            <Select label="Availability" value={form.status} onChange={(e) => set('status', e.target.value as Property['status'])}>
+              <option value="available">Available</option>
+              <option value="sold">Sold</option>
+              <option value="rented">Rented</option>
+            </Select>
+            <Select label="Publish status" value={form.publishStatus} onChange={(e) => set('publishStatus', e.target.value as PublishStatus)}>
+              <option value="published">Published</option>
+              <option value="pending">Pending approval</option>
+              <option value="draft">Draft</option>
+              <option value="rejected">Rejected</option>
+            </Select>
+          </div>
+
+          <div className="flex flex-wrap gap-5 text-sm">
+            {([
+              ['isFeatured', 'Featured', Sparkles],
+              ['isPremium', 'Premium', Crown],
+              ['isVerified', 'Verified', BadgeCheck],
+            ] as const).map(([key, label, Icon]) => (
+              <label key={key} className="inline-flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={form[key]} onChange={(e) => set(key, e.target.checked)} className="rounded text-forest" />
+                <Icon className="w-4 h-4 text-gold" /> {label}
+              </label>
+            ))}
+          </div>
+
+          {/* Gallery */}
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-charcoal/80">Gallery * (first image is the cover)</span>
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                disabled={uploading}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-forest hover:text-gold disabled:opacity-50 cursor-pointer"
+              >
+                <ImagePlus className="w-4 h-4" /> {uploading ? 'Uploading…' : 'Upload images'}
+              </button>
+              <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={(e) => handleUpload(e.target.files)} />
+            </div>
+            {form.images.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-neutral-300 py-8 text-center text-xs text-mutedGray">
+                No images yet. JPG, PNG or WebP, up to 5 MB each.
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                {form.images.map((src, i) => (
+                  <div key={src + i} className="relative group aspect-[4/3] rounded-lg overflow-hidden border border-neutral-200 bg-neutral-100">
+                    <img src={src} alt={`Gallery ${i + 1}`} className="w-full h-full object-cover" />
+                    {i === 0 && <span className="absolute top-1 left-1 text-[10px] bg-gold text-white px-1.5 py-0.5 rounded">Cover</span>}
+                    <div className="absolute inset-x-0 bottom-0 flex justify-between bg-black/55 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition p-1">
+                      {i !== 0 ? (
+                        <button type="button" onClick={() => makeCover(i)} className="text-[10px] text-white px-1 cursor-pointer">
+                          Set cover
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                      <button type="button" aria-label="Remove image" onClick={() => removeImage(i)} className="text-white cursor-pointer">
+                        <X className="w-3.5 h-3.5" />
                       </button>
-
-                      <Link
-                        to={`/property/${p.id}`}
-                        target="_blank"
-                        className="p-1.5 rounded-lg border border-neutral-200 text-charcoal hover:bg-neutral-100 inline-block"
-                        title="View Live Listing"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                      </Link>
-
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(p.id, p.title)}
-                        className="p-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 inline-block cursor-pointer"
-                        title="Delete Listing"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* FULL EDIT / ADD PROPERTY MODAL */}
-      <Modal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        title={isEditing ? `Edit Listing: ${editTitle}` : 'Add New Property (Admin)'}
-        size="lg"
-      >
-        <form onSubmit={handleSaveProperty} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
-          <Input
-            label="Property Title"
-            required
-            value={editTitle}
-            onChange={(e) => setEditTitle(e.target.value)}
-            placeholder="e.g. 3 BHK Luxury Duplex Villa in Venkateshwara Colony"
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-charcoal mb-1">
-                Category
-              </label>
-              <select
-                value={editCategory}
-                onChange={(e) => setEditCategory(e.target.value as PropertyCategory)}
-                className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-xs bg-white focus:outline-none focus:border-forest"
-              >
-                <option value="independent-house">Independent House</option>
-                <option value="residential-plot">Residential Plot</option>
-                <option value="open-plot">Open Plot</option>
-                <option value="apartment-development-plot">Development Plot</option>
-                <option value="commercial-space">Commercial Space</option>
-                <option value="commercial-plot">Commercial Plot</option>
-                <option value="farm-land">Farm Land</option>
-                <option value="agricultural-land">Agricultural Land</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-charcoal mb-1">
-                Listing Purpose
-              </label>
-              <select
-                value={editListingType}
-                onChange={(e) => setEditListingType(e.target.value as 'sale' | 'rent')}
-                className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-xs bg-white focus:outline-none focus:border-forest"
-              >
-                <option value="sale">For Sale</option>
-                <option value="rent">For Rent</option>
-              </select>
-            </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="Price (in Rupees)"
-              type="number"
-              required
-              value={editPrice}
-              onChange={(e) => handlePriceNumberChange(e.target.value)}
-              placeholder="18500000"
-            />
-
-            <Input
-              label="Price Formatted Display"
-              required
-              value={editPriceFormatted}
-              onChange={(e) => setEditPriceFormatted(e.target.value)}
-              placeholder="₹1.85 Cr"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <Input
-              label="Locality / Area in Korutla"
-              required
-              value={editLocality}
-              onChange={(e) => setEditLocality(e.target.value)}
-              placeholder="Venkateshwara Colony"
-            />
-
-            <Input
-              label="Area Size"
-              type="number"
-              required
-              value={editArea}
-              onChange={(e) => setEditArea(e.target.value)}
-              placeholder="2400"
-            />
-
-            <div>
-              <label className="block text-xs font-semibold text-charcoal mb-1">
-                Area Unit
-              </label>
-              <select
-                value={editAreaUnit}
-                onChange={(e) => setEditAreaUnit(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-xs bg-white focus:outline-none focus:border-forest"
-              >
-                <option value="sqft">Sq. Ft</option>
-                <option value="sqyd">Sq. Yards (Gajam)</option>
-                <option value="acres">Acres</option>
-                <option value="gunthas">Guntas</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <Input
-              label="Bedrooms"
-              type="number"
-              value={editBedrooms}
-              onChange={(e) => setEditBedrooms(e.target.value)}
-              placeholder="3"
-            />
-
-            <Input
-              label="Bathrooms"
-              type="number"
-              value={editBathrooms}
-              onChange={(e) => setEditBathrooms(e.target.value)}
-              placeholder="3"
-            />
-
-            <div>
-              <label className="block text-xs font-semibold text-charcoal mb-1">
-                Facing
-              </label>
-              <select
-                value={editFacing}
-                onChange={(e) => setEditFacing(e.target.value as FacingType)}
-                className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-xs bg-white focus:outline-none focus:border-forest"
-              >
-                <option value="east">East Facing</option>
-                <option value="north">North Facing</option>
-                <option value="west">West Facing</option>
-                <option value="south">South Facing</option>
-                <option value="north-east">North-East Facing</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-charcoal mb-1">
-                Status
-              </label>
-              <select
-                value={editStatus}
-                onChange={(e) => setEditStatus(e.target.value as Property['status'])}
-                className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-xs bg-white focus:outline-none focus:border-forest"
-              >
-                <option value="available">Available</option>
-                <option value="under-offer">Under Offer</option>
-                <option value="sold">Sold</option>
-              </select>
-            </div>
-          </div>
-
-          <Input
-            label="Cover Image URL"
-            required
-            value={editCoverImage}
-            onChange={(e) => setEditCoverImage(e.target.value)}
-            placeholder="https://images.unsplash.com/photo-..."
-          />
-
-          <Textarea
-            label="Description & Highlights"
-            required
-            rows={3}
-            value={editDescription}
-            onChange={(e) => setEditDescription(e.target.value)}
-            placeholder="Describe property condition, layout, water facility, proximity to bus stand or temples..."
-          />
-
-          <div className="flex items-center gap-6 pt-1">
-            <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-charcoal">
-              <input
-                type="checkbox"
-                checked={editIsVerified}
-                onChange={(e) => setEditIsVerified(e.target.checked)}
-                className="rounded text-forest focus:ring-forest w-4 h-4"
-              />
-              <span>Verified Listing Badge</span>
-            </label>
-
-            <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-charcoal">
-              <input
-                type="checkbox"
-                checked={editIsFeatured}
-                onChange={(e) => setEditIsFeatured(e.target.checked)}
-                className="rounded text-forest focus:ring-forest w-4 h-4"
-              />
-              <span>Featured Listing (Home Page)</span>
-            </label>
-          </div>
-
-          <div className="pt-3 border-t border-neutral-100 flex items-center justify-end gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setIsModalOpen(false)}
-            >
+          <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">
+            <Button type="button" variant="secondary" size="sm" onClick={() => setFormOpen(false)} disabled={saving}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              leftIcon={<Save className="w-3.5 h-3.5" />}
-            >
-              {isEditing ? 'Save Changes' : 'Create Listing'}
+            <Button type="submit" variant="primary" size="sm" isLoading={saving} disabled={uploading}>
+              {editingId ? 'Save changes' : 'Create property'}
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete property"
+        message={`Permanently delete “${deleteTarget?.title}”? Related inquiries, visits and saved entries for it will also be removed. This cannot be undone.`}
+        confirmLabel="Delete"
+        danger
+        busy={deleting}
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
+      <Modal isOpen={Boolean(rejectTarget)} onClose={() => setRejectTarget(null)} title="Reject property" size="sm">
+        <div className="space-y-4">
+          <p className="text-sm text-charcoal/80">Tell the owner why “{rejectTarget?.title}” was rejected.</p>
+          <Textarea label="Reason" rows={3} value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" size="sm" onClick={() => setRejectTarget(null)}>
+              Cancel
+            </Button>
+            <Button variant="primary" size="sm" onClick={confirmReject} className="!bg-red-600 hover:!bg-red-700">
+              Reject
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

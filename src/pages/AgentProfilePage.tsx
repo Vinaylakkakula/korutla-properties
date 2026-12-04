@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   Phone,
@@ -12,6 +12,9 @@ import {
   Globe2,
 } from 'lucide-react';
 import { agentService } from '../services/agentService';
+import { supabaseService } from '../services/supabaseService';
+import { useAuth } from '../context/AuthContext';
+import { AgentInfo } from '../types/property';
 import { generateCallLink, generateWhatsAppLink } from '../utils/format';
 import { useToast } from '../context/ToastContext';
 import PropertyCard from '../components/ui/PropertyCard';
@@ -24,26 +27,70 @@ export const AgentProfilePage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { addToast } = useToast();
 
-  const agent = agentService.getAgentById(id || '') || agentService.getAllAgents()[0];
+  const { isAuthenticated, user } = useAuth();
+  const baseAgent = agentService.getAgentById(id || '');
+
+  const [contact, setContact] = useState<AgentInfo | null>(null);
+  const [sending, setSending] = useState(false);
+
+  // Phone/email are protected: only signed-in users receive them from the database.
+  useEffect(() => {
+    setContact(null);
+    if (!isAuthenticated || !baseAgent) return;
+    agentService
+      .loadContact(baseAgent.id)
+      .then(setContact)
+      .catch(() => setContact(null));
+  }, [isAuthenticated, baseAgent?.id]);
+
+  const [name, setName] = useState(user?.name && user.name !== 'Member' ? user.name : '');
+  const [email, setEmail] = useState(user?.email ?? '');
+  const [phone, setPhone] = useState(user?.phone ?? '');
+  const [message, setMessage] = useState('');
+
+  if (!baseAgent) {
+    return (
+      <div className="pt-32 pb-24 max-w-xl mx-auto px-4 text-center">
+        <h2 className="font-serif text-3xl font-bold text-forest mb-3">Agent not found</h2>
+        <Button to="/" variant="primary" size="md">
+          Back to home
+        </Button>
+      </div>
+    );
+  }
+
+  const agent = contact ?? baseAgent;
   const agentProperties = agentService.getAgentProperties(agent.id);
   const agentReviews = agentService.getAgentReviews(agent.id);
+  const canContact = Boolean(contact?.phone);
+  const firstListing = agentProperties[0];
 
-  // Contact form
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [message, setMessage] = useState(`Hello ${agent.name}, I would like to consult with you regarding property investment.`);
-
-  const handleContactSubmit = (e: React.FormEvent) => {
+  const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !phone) {
-      addToast('Please enter your name and phone number', 'error');
+    if (!name.trim() || !phone.trim() || !email.trim()) {
+      addToast('Please enter your name, phone number and email', 'error');
       return;
     }
-    addToast(`Your consultation request has been sent to ${agent.name}!`, 'success');
-    setName('');
-    setEmail('');
-    setPhone('');
+    if (!firstListing) {
+      addToast('This agent has no active listing to enquire about yet.', 'error');
+      return;
+    }
+    setSending(true);
+    try {
+      await supabaseService.submitInquiry({
+        propertyId: firstListing.id,
+        userName: name.trim(),
+        userEmail: email.trim(),
+        userPhone: phone.trim(),
+        message: message.trim() || `Consultation request for ${agent.name}`,
+      });
+      addToast(`Your consultation request has been sent to ${agent.name}.`, 'success');
+      setMessage('');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Could not send your request.', 'error');
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -61,7 +108,7 @@ export const AgentProfilePage: React.FC = () => {
             <div className="flex-1 space-y-3">
               <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
                 <span className="text-xs uppercase tracking-widest text-gold font-bold">
-                  Certified Property Advisor
+                  Property Advisor
                 </span>
                 {agent.isVerified && (
                   <span className="inline-flex items-center gap-1 bg-white/20 text-white text-[11px] font-bold px-2 py-0.5 rounded-md">
@@ -78,7 +125,7 @@ export const AgentProfilePage: React.FC = () => {
               <div className="flex flex-wrap items-center justify-center md:justify-start gap-6 text-sm text-ivory-200">
                 <div className="flex items-center gap-1.5">
                   <Award className="w-4 h-4 text-gold" />
-                  <span>{agent.experience || '8+ years'} Experience</span>
+                  <span>{agent.experience ? `${agent.experience} Experience` : 'Korutla Property Advisor'}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Globe2 className="w-4 h-4 text-gold" />
@@ -92,22 +139,34 @@ export const AgentProfilePage: React.FC = () => {
 
               {/* Direct Actions */}
               <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 pt-3">
-                <a
-                  href={generateCallLink(agent.phone)}
-                  className="px-5 py-2.5 rounded-xl bg-gold hover:bg-gold-dark text-white text-xs font-bold transition-all shadow-sm flex items-center gap-2"
-                >
-                  <Phone className="w-4 h-4" />
-                  <span>Call {agent.phone}</span>
-                </a>
-                <a
-                  href={generateWhatsAppLink(agent.phone)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-sm flex items-center gap-2"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>WhatsApp Agent</span>
-                </a>
+                {!canContact && (
+                  <Link
+                    to={`/signin?redirect=${encodeURIComponent(`/agent/${agent.id}`)}`}
+                    className="px-5 py-2.5 rounded-xl bg-gold hover:bg-gold-dark text-white text-xs font-bold transition-all shadow-sm"
+                  >
+                    Sign in to view contact details
+                  </Link>
+                )}
+                {canContact && (
+                  <>
+                    <a
+                      href={generateCallLink(agent.phone)}
+                      className="px-5 py-2.5 rounded-xl bg-gold hover:bg-gold-dark text-white text-xs font-bold transition-all shadow-sm flex items-center gap-2"
+                    >
+                      <Phone className="w-4 h-4" />
+                      <span>Call {agent.phone}</span>
+                    </a>
+                    <a
+                      href={generateWhatsAppLink(agent.phone)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-sm flex items-center gap-2"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>WhatsApp Agent</span>
+                    </a>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -130,7 +189,7 @@ export const AgentProfilePage: React.FC = () => {
             <div>
               <SectionHeading
                 title={`${agent.name}'s Active Listings`}
-                subtitle={`Browse ${agentProperties.length} verified listings managed by this agent.`}
+                subtitle={`Browse ${agentProperties.length} active listing${agentProperties.length === 1 ? '' : 's'} managed by this agent.`}
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                 {agentProperties.map((p, idx) => (
@@ -146,6 +205,11 @@ export const AgentProfilePage: React.FC = () => {
                 subtitle="Feedback from buyers and investors who worked with this agent."
               />
               <div className="space-y-4">
+                {agentReviews.length === 0 && (
+                  <p className="text-sm text-mutedGray bg-white rounded-2xl p-6 border border-neutral-200">
+                    No reviews have been published for this agent yet.
+                  </p>
+                )}
                 {agentReviews.map((rev) => (
                   <div
                     key={rev.id}
@@ -160,7 +224,7 @@ export const AgentProfilePage: React.FC = () => {
                         />
                         <div>
                           <h4 className="text-sm font-bold text-forest">{rev.userName}</h4>
-                          <span className="text-xs text-mutedGray">Verified Buyer</span>
+                          <span className="text-xs text-mutedGray">Client review</span>
                         </div>
                       </div>
                       <div className="flex items-center gap-1 text-gold">
@@ -191,6 +255,11 @@ export const AgentProfilePage: React.FC = () => {
                 Schedule a 1-on-1 advisory session with {agent.name} for property search, legal advice, or valuation.
               </p>
 
+              {!isAuthenticated ? (
+                <Button to={`/signin?redirect=${encodeURIComponent(`/agent/${agent.id}`)}`} variant="primary" size="md" className="w-full">
+                  Sign in to send a request
+                </Button>
+              ) : (
               <form onSubmit={handleContactSubmit} className="space-y-4">
                 <Input
                   label="Your Name"
@@ -221,10 +290,11 @@ export const AgentProfilePage: React.FC = () => {
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                 />
-                <Button type="submit" variant="primary" size="md" className="w-full">
+                <Button type="submit" variant="primary" size="md" className="w-full" isLoading={sending}>
                   Send Consultation Request
                 </Button>
               </form>
+              )}
             </div>
           </div>
         </div>

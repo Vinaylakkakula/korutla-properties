@@ -1,11 +1,14 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import Layout from './components/layout/Layout';
 import { AuthProvider } from './context/AuthContext';
 import { FavoritesProvider } from './context/FavoritesContext';
 import { ToastProvider } from './context/ToastContext';
+import ConfigGate from './components/auth/ConfigGate';
+import RequireAuth from './components/auth/RequireAuth';
+import RequireAdmin from './components/auth/RequireAdmin';
 
-// Pages
+// Public pages
 const HomePage = lazy(() => import('./pages/HomePage'));
 const BuyPage = lazy(() => import('./pages/BuyPage'));
 const RentPage = lazy(() => import('./pages/RentPage'));
@@ -22,13 +25,9 @@ const AgentProfilePage = lazy(() => import('./pages/AgentProfilePage'));
 const ScheduleVisitPage = lazy(() => import('./pages/ScheduleVisitPage'));
 const LocationsPage = lazy(() => import('./pages/LocationsPage'));
 const CityPage = lazy(() => import('./pages/CityPage'));
-
-// Auth Pages
 const SignInPage = lazy(() => import('./pages/auth/SignInPage'));
-const SignUpPage = lazy(() => import('./pages/auth/SignUpPage'));
-const ForgotPasswordPage = lazy(() => import('./pages/auth/ForgotPasswordPage'));
 
-// Dashboard Pages
+// User dashboard
 const DashboardLayout = lazy(() => import('./pages/dashboard/DashboardLayout'));
 const DashboardOverview = lazy(() => import('./pages/dashboard/DashboardOverview'));
 const DashboardProperties = lazy(() => import('./pages/dashboard/DashboardProperties'));
@@ -39,34 +38,45 @@ const DashboardMessages = lazy(() => import('./pages/dashboard/DashboardMessages
 const DashboardProfile = lazy(() => import('./pages/dashboard/DashboardProfile'));
 const DashboardSettings = lazy(() => import('./pages/dashboard/DashboardSettings'));
 
-// Admin Pages
+// Admin application
 const AdminLoginPage = lazy(() => import('./pages/admin/AdminLoginPage'));
 const AdminLayout = lazy(() => import('./pages/admin/AdminLayout'));
 const AdminOverview = lazy(() => import('./pages/admin/AdminOverview'));
 const AdminProperties = lazy(() => import('./pages/admin/AdminProperties'));
-const AdminAreas = lazy(() => import('./pages/admin/AdminAreas'));
+const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'));
+const AdminAgents = lazy(() => import('./pages/admin/AdminAgents'));
 const AdminInquiries = lazy(() => import('./pages/admin/AdminInquiries'));
 const AdminVisits = lazy(() => import('./pages/admin/AdminVisits'));
-const AdminAgents = lazy(() => import('./pages/admin/AdminAgents'));
+const AdminAreas = lazy(() => import('./pages/admin/AdminAreas'));
+const AdminReviews = lazy(() => import('./pages/admin/AdminReviews'));
 const AdminNotifications = lazy(() => import('./pages/admin/AdminNotifications'));
+const AdminSettings = lazy(() => import('./pages/admin/AdminSettings'));
 
-// Loading Fallback
 const PageLoader = () => (
-  <div className="min-h-[70vh] flex items-center justify-center">
+  <div className="min-h-[70vh] flex items-center justify-center" role="status" aria-label="Loading">
     <div className="w-10 h-10 border-4 border-forest/20 border-t-forest rounded-full animate-spin" />
   </div>
+);
+
+/** Public website shell (navbar + footer). The admin app does not use it. */
+const PublicShell: React.FC = () => (
+  <Layout>
+    <Suspense fallback={<PageLoader />}>
+      <Outlet />
+    </Suspense>
+  </Layout>
 );
 
 export function App() {
   return (
     <BrowserRouter>
-      <AuthProvider>
-        <FavoritesProvider>
-          <ToastProvider>
-            <Layout>
-              <Suspense fallback={<PageLoader />}>
-                <Routes>
-                  {/* Public Core Routes */}
+      <ToastProvider>
+        <AuthProvider>
+          <ConfigGate>
+            <FavoritesProvider>
+              <Routes>
+                {/* ───────── Public website ───────── */}
+                <Route element={<PublicShell />}>
                   <Route path="/" element={<HomePage />} />
                   <Route path="/buy" element={<BuyPage />} />
                   <Route path="/rent" element={<RentPage />} />
@@ -74,23 +84,53 @@ export function App() {
                   <Route path="/plots" element={<PlotsPage />} />
                   <Route path="/commercial" element={<CommercialPage />} />
                   <Route path="/farm-land" element={<FarmLandPage />} />
-                  <Route path="/property/:id" element={<PropertyDetailPage />} />
-                  <Route path="/sell" element={<SellPage />} />
+                  <Route
+                    path="/sell"
+                    element={
+                      <RequireAuth>
+                        <SellPage />
+                      </RequireAuth>
+                    }
+                  />
                   <Route path="/saved" element={<SavedPage />} />
                   <Route path="/compare" element={<ComparePage />} />
                   <Route path="/map" element={<MapSearchPage />} />
                   <Route path="/agent/:id" element={<AgentProfilePage />} />
-                  <Route path="/schedule-visit/:propertyId" element={<ScheduleVisitPage />} />
                   <Route path="/locations" element={<LocationsPage />} />
                   <Route path="/locations/:city" element={<CityPage />} />
 
-                  {/* Auth Routes */}
-                  <Route path="/signin" element={<SignInPage />} />
-                  <Route path="/signup" element={<SignUpPage />} />
-                  <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                  {/* Full property details + visit booking require a verified session */}
+                  <Route
+                    path="/property/:id"
+                    element={
+                      <RequireAuth>
+                        <PropertyDetailPage />
+                      </RequireAuth>
+                    }
+                  />
+                  <Route
+                    path="/schedule-visit/:propertyId"
+                    element={
+                      <RequireAuth>
+                        <ScheduleVisitPage />
+                      </RequireAuth>
+                    }
+                  />
 
-                  {/* Dashboard Nested Routes */}
-                  <Route path="/dashboard" element={<DashboardLayout />}>
+                  {/* Passwordless OTP sign-in (sign-up happens automatically on first verification) */}
+                  <Route path="/signin" element={<SignInPage />} />
+                  <Route path="/signup" element={<Navigate to="/signin" replace />} />
+                  <Route path="/forgot-password" element={<Navigate to="/signin" replace />} />
+
+                  {/* User dashboard */}
+                  <Route
+                    path="/dashboard"
+                    element={
+                      <RequireAuth>
+                        <DashboardLayout />
+                      </RequireAuth>
+                    }
+                  >
                     <Route index element={<DashboardOverview />} />
                     <Route path="properties" element={<DashboardProperties />} />
                     <Route path="saved" element={<DashboardSaved />} />
@@ -100,29 +140,46 @@ export function App() {
                     <Route path="profile" element={<DashboardProfile />} />
                     <Route path="settings" element={<DashboardSettings />} />
                   </Route>
+                </Route>
 
-                  {/* Admin Auth Route */}
-                  <Route path="/admin/login" element={<AdminLoginPage />} />
+                {/* ───────── Admin application (separate shell, database-verified role) ───────── */}
+                <Route
+                  path="/admin/login"
+                  element={
+                    <Suspense fallback={<PageLoader />}>
+                      <AdminLoginPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="/admin"
+                  element={
+                    <RequireAdmin>
+                      <Suspense fallback={<PageLoader />}>
+                        <AdminLayout />
+                      </Suspense>
+                    </RequireAdmin>
+                  }
+                >
+                  <Route index element={<AdminOverview />} />
+                  <Route path="properties" element={<AdminProperties />} />
+                  <Route path="users" element={<AdminUsers />} />
+                  <Route path="agents" element={<AdminAgents />} />
+                  <Route path="inquiries" element={<AdminInquiries />} />
+                  <Route path="visits" element={<AdminVisits />} />
+                  <Route path="locations" element={<AdminAreas />} />
+                  <Route path="areas" element={<Navigate to="/admin/locations" replace />} />
+                  <Route path="reviews" element={<AdminReviews />} />
+                  <Route path="notifications" element={<AdminNotifications />} />
+                  <Route path="settings" element={<AdminSettings />} />
+                </Route>
 
-                  {/* Admin Operations Hub */}
-                  <Route path="/admin" element={<AdminLayout />}>
-                    <Route index element={<AdminOverview />} />
-                    <Route path="properties" element={<AdminProperties />} />
-                    <Route path="areas" element={<AdminAreas />} />
-                    <Route path="inquiries" element={<AdminInquiries />} />
-                    <Route path="visits" element={<AdminVisits />} />
-                    <Route path="agents" element={<AdminAgents />} />
-                    <Route path="notifications" element={<AdminNotifications />} />
-                  </Route>
-
-                  {/* Catch-all redirect */}
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
-              </Suspense>
-            </Layout>
-          </ToastProvider>
-        </FavoritesProvider>
-      </AuthProvider>
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </FavoritesProvider>
+          </ConfigGate>
+        </AuthProvider>
+      </ToastProvider>
     </BrowserRouter>
   );
 }

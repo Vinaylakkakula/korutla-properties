@@ -1,26 +1,73 @@
-import { Property, PropertyCategory, SearchFilters } from '../types/property';
-import { properties as defaultSeedProperties } from '../data/properties';
+import { AgentInfo, Property, PropertyCategory, Review, SearchFilters } from '../types/property';
+import { supabase, unwrap } from '../lib/supabase';
+import { mapAgent, mapProperty, mapReview, PUBLIC_AGENT_COLUMNS, PUBLIC_PROPERTY_COLUMNS } from '../lib/mappers';
 import { supabaseService } from './supabaseService';
 
-// Active memory cache initialized with local seed properties + any localStorage items
-let cachedProperties: Property[] = (() => {
-  try {
-    const stored = localStorage.getItem('korutla_properties_db_custom');
-    const customProps: Property[] = stored ? JSON.parse(stored) : [];
-    return [...customProps, ...defaultSeedProperties];
-  } catch {
-    return [...defaultSeedProperties];
-  }
-})();
+/**
+ * In-memory catalogue of PUBLIC listing data loaded from Supabase (published properties,
+ * public agent columns, approved reviews). Sensitive fields (street address, gallery,
+ * agent phone/email) are not readable by anonymous users at the database level, so they
+ * are only merged in by loadDetails() for signed-in users.
+ *
+ * There is no demo/seed fallback: if loading fails, init() rejects and the UI shows an error.
+ */
+let cachedProperties: Property[] = [];
+let cachedAgents: AgentInfo[] = [];
+let cachedReviews: Review[] = [];
+let initPromise: Promise<void> | null = null;
 
-// Asynchronously hydrate from live Supabase on application boot
-supabaseService.getProperties().then((liveProps) => {
-  if (liveProps && liveProps.length > 0) {
-    cachedProperties = liveProps;
-  }
-});
+async function loadCatalog(): Promise<void> {
+  const [propRes, agentRes, reviewRes] = await Promise.all([
+    supabase
+      .from('properties')
+      .select(`${PUBLIC_PROPERTY_COLUMNS}, agent:agents(${PUBLIC_AGENT_COLUMNS})`)
+      .eq('publish_status', 'published')
+      .order('created_at', { ascending: false }),
+    supabase.from('agents').select(PUBLIC_AGENT_COLUMNS).order('created_at', { ascending: true }),
+    supabase
+      .from('reviews')
+      .select('id,property_id,user_name,user_photo,rating,comment,created_at,is_approved')
+      .eq('is_approved', true)
+      .order('created_at', { ascending: false }),
+  ]);
+  cachedProperties = (unwrap(propRes) as any[]).map(mapProperty);
+  cachedAgents = (unwrap(agentRes) as any[]).map(mapAgent);
+  cachedReviews = (unwrap(reviewRes) as any[]).map(mapReview);
+}
 
 export const propertyService = {
+  /** Load the catalogue once; later calls reuse the same promise unless refresh() is used. */
+  init(): Promise<void> {
+    if (!initPromise) {
+      initPromise = loadCatalog().catch((e) => {
+        initPromise = null; // allow retry
+        throw e;
+      });
+    }
+    return initPromise;
+  },
+
+  async refresh(): Promise<void> {
+    initPromise = null;
+    await this.init();
+  },
+
+  getAgents: (): AgentInfo[] => cachedAgents,
+
+  getReviews: (): Review[] => cachedReviews,
+
+  /**
+   * Fetch the protected detail record (street address, gallery, agent contact) for a signed-in
+   * user. Throws if the database refuses (e.g. no valid session) — it never fabricates data.
+   */
+  async loadDetails(id: string): Promise<Property | null> {
+    const full = await supabaseService.getPropertyDetails(id);
+    if (!full) return null;
+    const idx = cachedProperties.findIndex((p) => p.id === id);
+    if (idx >= 0 && full.publishStatus === 'published') cachedProperties[idx] = full;
+    return full;
+  },
+
   getAllProperties: (): Property[] => {
     return cachedProperties;
   },
@@ -160,9 +207,8 @@ export const propertyService = {
     return result;
   },
 
+  /** Submit a new listing. Non-admin submissions are stored as "pending" until approved. */
   async addProperty(property: Omit<Property, 'id' | 'createdAt'>): Promise<Property> {
-    const created = await supabaseService.createProperty(property);
-    cachedProperties.unshift(created);
-    return created;
+    return supabaseService.createProperty(property);
   },
 };

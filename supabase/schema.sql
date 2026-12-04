@@ -2,9 +2,8 @@
 -- KORUTLA PROPERTIES — SUPABASE DATABASE SCHEMA
 -- Location: Korutla, Telangana (PIN 505326)
 --
--- This script sets up all tables, Row Level Security (RLS) policies,
--- storage buckets, and initial seeds for a 100% Client-Ready production database.
--- Run this entire script in your Supabase Project -> SQL Editor.
+-- FRESH PROJECT ONLY: creates base tables and seed rows (never overwrites existing rows).
+-- Then run supabase/migrations/001_secure_auth_and_rls.sql for RLS, grants and storage.
 -- ==============================================================================
 
 -- 1. EXTENSIONS
@@ -134,9 +133,11 @@ CREATE TABLE IF NOT EXISTS public.reviews (
 );
 
 -- ==============================================================================
--- 3. ROW LEVEL SECURITY (RLS) POLICIES
+-- 3. SECURITY IS APPLIED BY supabase/migrations/001_secure_auth_and_rls.sql
+--    (RLS policies, least-privilege grants, profile trigger, storage policies).
+--    Run that migration immediately after this file. This file intentionally
+--    contains NO policies and NO broad GRANTs.
 -- ==============================================================================
-
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.properties ENABLE ROW LEVEL SECURITY;
@@ -144,86 +145,6 @@ ALTER TABLE public.inquiries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.property_visits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.saved_properties ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.reviews ENABLE ROW LEVEL SECURITY;
-
--- Profiles: Anyone can view, user can update their own
-CREATE POLICY "Public profiles are viewable by everyone" ON public.profiles FOR SELECT USING (true);
-CREATE POLICY "Users can insert their own profile" ON public.profiles FOR INSERT WITH CHECK (auth.uid() = id);
-CREATE POLICY "Users can update own profile" ON public.profiles FOR UPDATE USING (auth.uid() = id);
-
--- Agents: Public read
-CREATE POLICY "Agents are viewable by everyone" ON public.agents FOR SELECT USING (true);
-
--- Properties: Public read, authenticated users can insert and update
-CREATE POLICY "Properties are viewable by everyone" ON public.properties FOR SELECT USING (true);
-CREATE POLICY "Anyone authenticated can insert property" ON public.properties FOR INSERT WITH CHECK (true);
-CREATE POLICY "Anyone authenticated can update property" ON public.properties FOR UPDATE USING (true);
-
--- Inquiries: Public insert, user or agent read
-CREATE POLICY "Anyone can submit inquiry" ON public.inquiries FOR INSERT WITH CHECK (true);
-CREATE POLICY "Inquiries viewable by all authenticated users" ON public.inquiries FOR SELECT USING (true);
-
--- Property Visits: Public insert
-CREATE POLICY "Anyone can schedule visits" ON public.property_visits FOR INSERT WITH CHECK (true);
-CREATE POLICY "Visits viewable by authenticated users" ON public.property_visits FOR SELECT USING (true);
-
--- Saved Properties (Favorites):
-CREATE POLICY "Favorites viewable by creator" ON public.saved_properties FOR SELECT USING (true);
-CREATE POLICY "Favorites insertable" ON public.saved_properties FOR INSERT WITH CHECK (true);
-CREATE POLICY "Favorites deletable" ON public.saved_properties FOR DELETE USING (true);
-
--- Reviews: Public read
-CREATE POLICY "Reviews viewable by everyone" ON public.reviews FOR SELECT USING (true);
-CREATE POLICY "Anyone can submit review" ON public.reviews FOR INSERT WITH CHECK (true);
-
--- ==============================================================================
--- 4. GRANTS FOR ANON AND AUTHENTICATED ROLES
--- ==============================================================================
-GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
-GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
-
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON ROUTINES TO anon, authenticated, service_role;
-
--- ==============================================================================
--- 5. AUTOMATIC PROFILE CREATION TRIGGER
--- ==============================================================================
-CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS TRIGGER AS $$
-BEGIN
-  INSERT INTO public.profiles (id, name, email, phone, role)
-  VALUES (
-    NEW.id,
-    COALESCE(NEW.raw_user_meta_data->>'name', split_part(NEW.email, '@', 1)),
-    NEW.email,
-    NEW.raw_user_meta_data->>'phone',
-    COALESCE(NEW.raw_user_meta_data->>'role', 'buyer')
-  );
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-
-DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
-CREATE TRIGGER on_auth_user_created
-  AFTER INSERT ON auth.users
-  FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
-
--- ==============================================================================
--- 5. STORAGE BUCKET FOR PROPERTY PHOTOS
--- ==============================================================================
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('property-images', 'property-images', true)
-ON CONFLICT (id) DO NOTHING;
-
-CREATE POLICY "Public Access to Property Images"
-  ON storage.objects FOR SELECT
-  USING (bucket_id = 'property-images');
-
-CREATE POLICY "Authenticated users can upload property images"
-  ON storage.objects FOR INSERT
-  WITH CHECK (bucket_id = 'property-images');
 
 -- ==============================================================================
 -- 6. SEED DATA (AGENTS IN KORUTLA - 505326)
@@ -234,10 +155,7 @@ VALUES
   ('agent-2', 'Priya Reddy', '+91 94401 50532', 'priya.reddy@korutlaproperties.com', 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=200&q=80', true, '8 years', ARRAY['Telugu', 'Hindi', 'English'], ARRAY['Venkateshwara Colony', 'Shantinagar', 'Korutla Town'], 'Expert in new duplex homes, independent houses, and rental apartments across Korutla and surrounding colonies with 100% Vastu compliance.'),
   ('agent-3', 'Venkat Rao', '+91 99480 50532', 'venkat.rao@korutlaproperties.com', 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=200&q=80', true, '18 years', ARRAY['Telugu', 'Hindi', 'English'], ARRAY['Dharmapuri', 'Raikal', 'Mallial', 'Mohanraopet'], 'A veteran in fertile agricultural land, mango orchards, and DTCP layout open plots across Korutla mandal and the Godavari basin.'),
   ('agent-4', 'Srinivas Sharma', '+91 98661 50532', 'srinivas.sharma@korutlaproperties.com', 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&q=80', true, '10 years', ARRAY['Telugu', 'English', 'Hindi'], ARRAY['Prakasham Bazar', 'Main Road Korutla', 'Bypass Road'], 'Commercial property and showroom specialist in Korutla market. Handles retail shops, warehouse spaces, and high-visibility commercial plots.')
-ON CONFLICT (id) DO UPDATE SET
-  name = EXCLUDED.name,
-  phone = EXCLUDED.phone,
-  areas_covered = EXCLUDED.areas_covered;
+ON CONFLICT (id) DO NOTHING;
 
 -- ==============================================================================
 -- 7. SEED DATA (PROPERTIES IN KORUTLA - 505326)
@@ -315,10 +233,7 @@ VALUES
   'https://images.unsplash.com/photo-1464226184884-fa280b87c399?w=1200&q=80',
   true, true, true, true, 'agent-3', 'available'
 )
-ON CONFLICT (id) DO UPDATE SET
-  title = EXCLUDED.title,
-  price = EXCLUDED.price,
-  price_formatted = EXCLUDED.price_formatted;
+ON CONFLICT (id) DO NOTHING;
 
 -- ==============================================================================
 -- DONE! Your Supabase database is completely set up and ready for production.

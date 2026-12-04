@@ -14,6 +14,8 @@ export type PropertyCategory =
 
 export type ListingType = 'sale' | 'rent';
 
+export type PublishStatus = 'draft' | 'pending' | 'published' | 'rejected';
+
 export type FurnishingType = 'furnished' | 'semi-furnished' | 'unfurnished';
 
 export type FacingType =
@@ -93,6 +95,11 @@ export interface Property {
   agent: AgentInfo;
   plotDetails?: PlotDetails;
   status: 'available' | 'sold' | 'rented';
+  publishStatus?: PublishStatus;
+  createdBy?: string;
+  rejectionReason?: string;
+  plotArea?: number;
+  builtUpArea?: number;
   deposit?: number;
   availableFrom?: string;
   tenantPreference?: string;
@@ -126,6 +133,7 @@ export interface SearchFilters {
 }
 
 export interface Review {
+  isApproved?: boolean;
   id: string;
   propertyId: string;
   userId: string;
@@ -145,8 +153,13 @@ export interface Inquiry {
   userPhone: string;
   message: string;
   status: 'pending' | 'responded' | 'closed';
+  agentId?: string;
+  adminNotes?: string;
+  followUpAt?: string;
   createdAt: string;
 }
+
+export type VisitStatus = 'pending' | 'approved' | 'rejected' | 'scheduled' | 'completed' | 'cancelled';
 
 export interface Visit {
   id: string;
@@ -156,7 +169,9 @@ export interface Visit {
   userPhone: string;
   scheduledDate: string;
   scheduledTime: string;
-  status: 'scheduled' | 'completed' | 'cancelled';
+  status: VisitStatus;
+  agentId?: string;
+  adminNotes?: string;
   notes?: string;
   createdAt: string;
 }
@@ -181,13 +196,63 @@ export interface User {
   role: 'buyer' | 'seller' | 'agent' | 'admin';
   favorites: string[];
   createdAt: string;
+  isActive?: boolean;
+  emailVerified?: boolean;
+  phoneVerified?: boolean;
+}
+
+export interface AdminUserRow {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: User['role'];
+  isActive: boolean;
+  photo: string;
+  createdAt: string;
+  lastSignInAt?: string;
+  emailConfirmed: boolean;
+  phoneConfirmed: boolean;
+  inquiryCount: number;
+  savedCount: number;
+  visitCount: number;
+}
+
+export interface AdminStats {
+  propertiesTotal: number;
+  propertiesAvailable: number;
+  propertiesSold: number;
+  propertiesRented: number;
+  propertiesFeatured: number;
+  propertiesPending: number;
+  usersTotal: number;
+  usersActive: number;
+  agentsTotal: number;
+  inquiriesTotal: number;
+  inquiriesPending: number;
+  visitsScheduled: number;
+  visitsCompleted: number;
+  visitsCancelled: number;
+  reviewsPending: number;
+  inquiriesByDay: { day: string; count: number }[];
+  usersByDay: { day: string; count: number }[];
+}
+
+export interface ActivityLogEntry {
+  id: number;
+  actorId?: string;
+  action: string;
+  entity: string;
+  entityId?: string;
+  summary?: string;
+  createdAt: string;
 }
 
 export interface AgentNotification {
   id: string;
   agentId: string;
   agentName: string;
-  type: 'inquiry' | 'visit' | 'listing';
+  type: 'inquiry' | 'visit' | 'listing' | 'registration' | 'approval' | 'system';
   title: string;
   message: string;
   propertyId: string;

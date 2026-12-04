@@ -1,792 +1,498 @@
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import { Property, Inquiry, Visit, User, AgentInfo, AgentNotification } from '../types/property';
-import { properties as localSeedProperties } from '../data/properties';
-import { agents as localAgents } from '../data/agents';
-import { korutlaLocalities, LocalityInfo } from '../data/locations';
+/**
+ * Central data-access layer. Every function talks to the real Supabase backend through
+ * the official client and THROWS on failure — there is no localStorage fallback, no demo
+ * data and no silent error swallowing. Callers show the error; they must not report success
+ * unless the promise resolved.
+ *
+ * Authorization is enforced by Row Level Security in the database (see
+ * supabase/migrations/001_secure_auth_and_rls.sql). Nothing here is a security boundary.
+ */
+import { supabase, toError, unwrap } from '../lib/supabase';
+import {
+  mapActivity,
+  mapAdminUser,
+  mapAgent,
+  mapInquiry,
+  mapLocality,
+  mapNotification,
+  mapProperty,
+  mapReview,
+  mapStats,
+  mapVisit,
+  propertyToRow,
+} from '../lib/mappers';
+import {
+  ActivityLogEntry,
+  AdminStats,
+  AdminUserRow,
+  AgentInfo,
+  AgentNotification,
+  Inquiry,
+  Property,
+  Review,
+  User,
+  Visit,
+} from '../types/property';
+import { LocalityInfo } from '../data/locations';
 
-const STORAGE_PROPERTIES_KEY = 'korutla_properties_db_custom';
-const STORAGE_DELETED_PROPERTIES_KEY = 'korutla_properties_db_deleted';
-const STORAGE_INQUIRIES_KEY = 'korutla_properties_db_inquiries';
-const STORAGE_VISITS_KEY = 'korutla_properties_db_visits';
-const STORAGE_AGENTS_KEY = 'korutla_properties_db_agents';
-const STORAGE_NOTIFICATIONS_KEY = 'korutla_properties_db_notifications';
-const STORAGE_LOCALITIES_KEY = 'korutla_properties_db_localities';
-const STORAGE_DELETED_LOCALITIES_KEY = 'korutla_properties_db_deleted_localities';
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
-// Initial seed inquiries for Korutla Admin
-const DEFAULT_INQUIRIES: Inquiry[] = [
-  {
-    id: 'inq-101',
-    propertyId: 'prop-2',
-    userId: 'usr-1',
-    userName: 'Ramesh Chander Rao',
-    userEmail: 'ramesh.chander@gmail.com',
-    userPhone: '+91 98492 11234',
-    message: 'Interested in the Venkateshwara Colony duplex villa. Is the price slightly negotiable for immediate registration?',
-    status: 'pending',
-    createdAt: new Date(Date.now() - 3600000 * 3).toISOString(),
-  },
-  {
-    id: 'inq-102',
-    propertyId: 'prop-4',
-    userId: 'usr-2',
-    userName: 'Suresh Reddy (Gulf NRI)',
-    userEmail: 'suresh.dubai@yahoo.com',
-    userPhone: '+971 50 1234567',
-    message: 'We are looking to invest in 200 Sq Yds open plot in Metpally Road Korutla. Please send legal layout copy and video walkthrough to WhatsApp.',
-    status: 'responded',
-    createdAt: new Date(Date.now() - 3600000 * 18).toISOString(),
-  },
-  {
-    id: 'inq-103',
-    propertyId: 'prop-1',
-    userId: 'usr-3',
-    userName: 'Kavitha Ananthula',
-    userEmail: 'kavitha.a@gmail.com',
-    userPhone: '+91 94405 67890',
-    message: 'Is this independent house 100% East facing and is Municipal tap water connection available?',
-    status: 'pending',
-    createdAt: new Date(Date.now() - 3600000 * 28).toISOString(),
-  },
-];
+async function currentUserId(): Promise<string> {
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data.user) throw new Error('Your session has expired. Please sign in again.');
+  return data.user.id;
+}
 
-// Initial seed visits for Korutla Admin
-const DEFAULT_VISITS: Visit[] = [
-  {
-    id: 'vis-201',
-    propertyId: 'prop-2',
-    userId: 'usr-1',
-    userName: 'Ramesh Chander Rao',
-    userPhone: '+91 98492 11234',
-    scheduledDate: '2026-11-23',
-    scheduledTime: '11:00 AM',
-    status: 'scheduled',
-    notes: 'Requested Priya Reddy to meet directly at Venkateshwara Colony near Hanuman Temple arch.',
-    createdAt: new Date(Date.now() - 3600000 * 5).toISOString(),
-  },
-  {
-    id: 'vis-202',
-    propertyId: 'prop-3',
-    userId: 'usr-4',
-    userName: 'Dr. Srinivas Goud',
-    userPhone: '+91 99890 33445',
-    scheduledDate: '2026-11-24',
-    scheduledTime: '04:30 PM',
-    status: 'scheduled',
-    notes: 'Commercial showroom inspection with civil contractor.',
-    createdAt: new Date(Date.now() - 3600000 * 12).toISOString(),
-  },
-  {
-    id: 'vis-203',
-    propertyId: 'prop-6',
-    userId: 'usr-5',
-    userName: 'Naveen Kumar',
-    userPhone: '+91 98481 22334',
-    scheduledDate: '2026-11-20',
-    scheduledTime: '10:00 AM',
-    status: 'completed',
-    notes: 'Completed site visit for Dharmapuri agricultural land. Clear passbook verified.',
-    createdAt: new Date(Date.now() - 3600000 * 48).toISOString(),
-  },
-];
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
 
-// Seed notifications for Priya Reddy & Admin
-const DEFAULT_NOTIFICATIONS: AgentNotification[] = [
-  {
-    id: 'notif-1',
-    agentId: 'agent-2',
-    agentName: 'Priya Reddy',
-    type: 'visit',
-    title: 'New Site Visit Scheduled',
-    message: 'Ramesh Chander Rao booked a site visit for Duplex Villa in Venkateshwara Colony.',
-    propertyId: 'prop-2',
-    propertyTitle: '3 BHK Luxury Duplex Villa in Venkateshwara Colony',
-    customerName: 'Ramesh Chander Rao',
-    customerPhone: '+91 98492 11234',
-    customerEmail: 'ramesh.chander@gmail.com',
-    scheduledDate: '2026-11-23',
-    scheduledTime: '11:00 AM',
-    isRead: false,
-    createdAt: new Date(Date.now() - 3600000 * 5).toISOString(),
-  },
-  {
-    id: 'notif-2',
-    agentId: 'agent-2',
-    agentName: 'Priya Reddy',
-    type: 'inquiry',
-    title: 'New Property Inquiry',
-    message: 'Ramesh Chander Rao submitted an inquiry asking if the price is negotiable for immediate registration.',
-    propertyId: 'prop-2',
-    propertyTitle: '3 BHK Luxury Duplex Villa in Venkateshwara Colony',
-    customerName: 'Ramesh Chander Rao',
-    customerPhone: '+91 98492 11234',
-    customerEmail: 'ramesh.chander@gmail.com',
-    isRead: false,
-    createdAt: new Date(Date.now() - 3600000 * 3).toISOString(),
-  },
-  {
-    id: 'notif-3',
-    agentId: 'agent-1',
-    agentName: 'Rajesh Goud',
-    type: 'inquiry',
-    title: 'New Property Inquiry',
-    message: 'Kavitha Ananthula enquired about East facing orientation and municipal water.',
-    propertyId: 'prop-1',
-    propertyTitle: 'Spacious Independent House in Gandhi Nagar',
-    customerName: 'Kavitha Ananthula',
-    customerPhone: '+91 94405 67890',
-    isRead: true,
-    createdAt: new Date(Date.now() - 3600000 * 28).toISOString(),
-  },
-];
+function agentToRow(a: Partial<AgentInfo>): Record<string, unknown> {
+  const row: Record<string, unknown> = {
+    name: a.name,
+    phone: a.phone,
+    email: a.email,
+    photo: a.photo,
+    is_verified: a.isVerified,
+    experience: a.experience,
+    languages: a.languages,
+    areas_covered: a.areasCovered,
+    about: a.about,
+  };
+  Object.keys(row).forEach((k) => row[k] === undefined && delete row[k]);
+  return row;
+}
 
 export const supabaseService = {
-  /**
-   * Fetch all properties from Supabase, or fallback to local storage / seed
-   */
+  // ───────────────────────── Properties ─────────────────────────
+
+  /** All properties visible to the caller (administrators: every status, incl. drafts). */
   async getProperties(): Promise<Property[]> {
-    if (isSupabaseConfigured()) {
-      try {
-        const { data, error } = await supabase
-          .from('properties')
-          .select('*, agent:agents(*)')
-          .order('created_at', { ascending: false });
-
-        if (!error && data && data.length > 0) {
-          return data.map((item: any) => ({
-            id: item.id,
-            title: item.title,
-            description: item.description,
-            price: Number(item.price),
-            priceFormatted: item.price_formatted,
-            priceUnit: item.price_unit,
-            listingType: item.listing_type,
-            propertyType: item.property_type,
-            category: item.category,
-            location: item.location || {
-              city: item.city || 'Korutla',
-              state: item.state || 'Telangana',
-              locality: item.locality || 'Korutla Town',
-              address: item.address || 'Korutla - 505326',
-              lat: item.lat ? Number(item.lat) : 18.8208,
-              lng: item.lng ? Number(item.lng) : 78.7118,
-            },
-            bedrooms: item.bedrooms ? Number(item.bedrooms) : undefined,
-            bathrooms: item.bathrooms ? Number(item.bathrooms) : undefined,
-            area: Number(item.area),
-            areaUnit: item.area_unit,
-            facing: item.facing,
-            floor: item.floor ? Number(item.floor) : undefined,
-            totalFloors: item.total_floors ? Number(item.total_floors) : undefined,
-            furnishing: item.furnishing,
-            parking: item.parking ? Number(item.parking) : undefined,
-            amenities: Array.isArray(item.amenities) ? item.amenities : [],
-            images: Array.isArray(item.images) ? item.images : [item.cover_image],
-            coverImage: item.cover_image,
-            isVerified: Boolean(item.is_verified),
-            isFeatured: Boolean(item.is_featured),
-            isPremium: Boolean(item.is_premium),
-            isNew: Boolean(item.is_new),
-            createdAt: item.created_at,
-            agent: item.agent || localAgents[0],
-            plotDetails: item.plot_details,
-            status: item.status || 'available',
-            deposit: item.deposit ? Number(item.deposit) : undefined,
-          }));
-        }
-      } catch (e) {
-        console.warn('Supabase fetch failed, falling back to local storage cache:', e);
-      }
-    }
-
-    // Fallback: Read from localStorage or return seed properties
-    try {
-      const stored = localStorage.getItem(STORAGE_PROPERTIES_KEY);
-      const customProps: Property[] = stored ? JSON.parse(stored) : [];
-      const deletedIds: string[] = JSON.parse(localStorage.getItem(STORAGE_DELETED_PROPERTIES_KEY) || '[]');
-      
-      const combined = [...customProps, ...localSeedProperties];
-      return combined.filter((p) => !deletedIds.includes(p.id));
-    } catch {
-      return [...localSeedProperties];
-    }
+    const rows = unwrap(
+      await supabase.from('properties').select('*, agent:agents(*)').order('created_at', { ascending: false })
+    );
+    return (rows as any[]).map(mapProperty);
   },
 
-  /**
-   * Update property (Admin)
-   */
-  async updateProperty(id: string, updates: Partial<Property>): Promise<Property | null> {
-    if (isSupabaseConfigured()) {
-      try {
-        await supabase
-          .from('properties')
-          .update({
-            ...(updates.title && { title: updates.title }),
-            ...(updates.price !== undefined && { price: updates.price }),
-            ...(updates.priceFormatted && { price_formatted: updates.priceFormatted }),
-            ...(updates.status && { status: updates.status }),
-            ...(updates.isFeatured !== undefined && { is_featured: updates.isFeatured }),
-            ...(updates.isVerified !== undefined && { is_verified: updates.isVerified }),
-          })
-          .eq('id', id);
-      } catch (e) {
-        console.warn('Supabase update failed:', e);
-      }
-    }
-
-    try {
-      const stored = localStorage.getItem(STORAGE_PROPERTIES_KEY);
-      let customProps: Property[] = stored ? JSON.parse(stored) : [];
-      const existingIdx = customProps.findIndex((p) => p.id === id);
-
-      if (existingIdx >= 0) {
-        customProps[existingIdx] = { ...customProps[existingIdx], ...updates };
-      } else {
-        const seedProp = localSeedProperties.find((p) => p.id === id);
-        if (seedProp) {
-          customProps.push({ ...seedProp, ...updates });
-        }
-      }
-      localStorage.setItem(STORAGE_PROPERTIES_KEY, JSON.stringify(customProps));
-      return { ...(localSeedProperties.find((p) => p.id === id) || {}), ...updates } as Property;
-    } catch {
-      return null;
-    }
+  /** Properties created by the signed-in user (any publish status). */
+  async getMyProperties(): Promise<Property[]> {
+    const uid = await currentUserId();
+    const rows = unwrap(
+      await supabase
+        .from('properties')
+        .select('*, agent:agents(*)')
+        .eq('created_by', uid)
+        .order('created_at', { ascending: false })
+    );
+    return (rows as any[]).map(mapProperty);
   },
 
-  /**
-   * Delete property (Admin)
-   */
-  async deleteProperty(id: string): Promise<boolean> {
-    if (isSupabaseConfigured()) {
-      try {
-        await supabase.from('properties').delete().eq('id', id);
-      } catch (e) {
-        console.warn('Supabase delete failed:', e);
-      }
-    }
-
-    try {
-      // Remove from custom list if present
-      const stored = localStorage.getItem(STORAGE_PROPERTIES_KEY);
-      if (stored) {
-        const customProps: Property[] = JSON.parse(stored);
-        localStorage.setItem(
-          STORAGE_PROPERTIES_KEY,
-          JSON.stringify(customProps.filter((p) => p.id !== id))
-        );
-      }
-
-      // Add to deleted ids list
-      const deletedIds: string[] = JSON.parse(localStorage.getItem(STORAGE_DELETED_PROPERTIES_KEY) || '[]');
-      if (!deletedIds.includes(id)) {
-        deletedIds.push(id);
-        localStorage.setItem(STORAGE_DELETED_PROPERTIES_KEY, JSON.stringify(deletedIds));
-      }
-      return true;
-    } catch {
-      return false;
-    }
+  /** Full detail row incl. street address, gallery and agent contact. Requires a signed-in user. */
+  async getPropertyDetails(id: string): Promise<Property | null> {
+    const { data, error } = await supabase.from('properties').select('*, agent:agents(*)').eq('id', id).maybeSingle();
+    if (error) throw toError(error);
+    return data ? mapProperty(data) : null;
   },
 
-  /**
-   * Insert a new property into Supabase (and cache locally)
-   */
   async createProperty(property: Omit<Property, 'id' | 'createdAt'>): Promise<Property> {
-    const newProperty: Property = {
-      ...property,
-      id: `prop-${Date.now()}`,
-      createdAt: new Date().toISOString(),
-    };
+    const row = propertyToRow(property);
+    const created = unwrap(await supabase.from('properties').insert(row).select('*, agent:agents(*)').single());
+    return mapProperty(created);
+  },
 
-    if (isSupabaseConfigured()) {
-      try {
-        const payload = {
-          id: newProperty.id,
-          title: newProperty.title,
-          description: newProperty.description,
-          price: newProperty.price,
-          price_formatted: newProperty.priceFormatted,
-          price_unit: newProperty.priceUnit,
-          listing_type: newProperty.listingType,
-          property_type: newProperty.propertyType,
-          category: newProperty.category,
-          location: newProperty.location,
-          city: newProperty.location.city,
-          locality: newProperty.location.locality,
-          address: newProperty.location.address,
-          lat: newProperty.location.lat,
-          lng: newProperty.location.lng,
-          bedrooms: newProperty.bedrooms,
-          bathrooms: newProperty.bathrooms,
-          area: newProperty.area,
-          area_unit: newProperty.areaUnit,
-          facing: newProperty.facing,
-          floor: newProperty.floor,
-          total_floors: newProperty.totalFloors,
-          furnishing: newProperty.furnishing,
-          parking: newProperty.parking,
-          amenities: newProperty.amenities,
-          images: newProperty.images,
-          cover_image: newProperty.coverImage,
-          is_verified: newProperty.isVerified,
-          is_featured: newProperty.isFeatured,
-          is_premium: newProperty.isPremium,
-          is_new: newProperty.isNew,
-          agent_id: newProperty.agent?.id || localAgents[0].id,
-          status: newProperty.status || 'available',
-          created_at: newProperty.createdAt,
-        };
+  async updateProperty(id: string, updates: Partial<Property>): Promise<Property> {
+    const row = propertyToRow(updates);
+    if (Object.keys(row).length === 0) throw new Error('Nothing to update.');
+    const { data, error } = await supabase
+      .from('properties')
+      .update(row)
+      .eq('id', id)
+      .select('*, agent:agents(*)');
+    if (error) throw toError(error);
+    if (!data || data.length === 0) throw new Error('Property was not updated. You may not have permission.');
+    return mapProperty(data[0]);
+  },
 
-        await supabase.from('properties').insert(payload);
-      } catch (e) {
-        console.warn('Could not insert to live Supabase, saving to local store:', e);
-      }
-    }
-
-    // Always cache into localStorage so newly listed properties appear immediately
-    try {
-      const stored = localStorage.getItem(STORAGE_PROPERTIES_KEY);
-      const customProps: Property[] = stored ? JSON.parse(stored) : [];
-      customProps.unshift(newProperty);
-      localStorage.setItem(STORAGE_PROPERTIES_KEY, JSON.stringify(customProps));
-    } catch (e) {
-      console.error('Failed to save property locally:', e);
-    }
-
-    return newProperty;
+  async deleteProperty(id: string): Promise<void> {
+    const { data, error } = await supabase.from('properties').delete().eq('id', id).select('id');
+    if (error) throw toError(error);
+    if (!data || data.length === 0) throw new Error('Property was not deleted. You may not have permission.');
   },
 
   /**
-   * Submit an inquiry to Supabase
+   * Upload one image to the property-images bucket.
+   *  - folder "properties": administrators only
+   *  - folder "submissions": any signed-in user, stored under their own user id
+   * Both are enforced by storage RLS (see migration 001), not by this code.
    */
-  async submitInquiry(inquiry: Omit<Inquiry, 'id' | 'createdAt' | 'status'>): Promise<Inquiry> {
-    const newInquiry: Inquiry = {
-      ...inquiry,
-      id: `inq-${Date.now()}`,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-    };
-
-    if (isSupabaseConfigured()) {
-      try {
-        await supabase.from('inquiries').insert({
-          id: newInquiry.id,
-          property_id: newInquiry.propertyId,
-          user_id: newInquiry.userId,
-          user_name: newInquiry.userName,
-          user_email: newInquiry.userEmail,
-          user_phone: newInquiry.userPhone,
-          message: newInquiry.message,
-          status: newInquiry.status,
-          created_at: newInquiry.createdAt,
-        });
-      } catch (e) {
-        console.warn('Could not save inquiry to Supabase:', e);
-      }
-    }
-
-    try {
-      const stored = localStorage.getItem(STORAGE_INQUIRIES_KEY);
-      const inquiries: Inquiry[] = stored ? JSON.parse(stored) : [];
-      inquiries.unshift(newInquiry);
-      localStorage.setItem(STORAGE_INQUIRIES_KEY, JSON.stringify(inquiries));
-    } catch {}
-
-    return newInquiry;
+  async uploadPropertyImage(file: File, folder: 'properties' | 'submissions' = 'properties'): Promise<string> {
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) throw new Error('Only JPG, PNG or WebP images are allowed.');
+    if (file.size > MAX_IMAGE_BYTES) throw new Error('Each image must be 5 MB or smaller.');
+    const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+    const prefix = folder === 'submissions' ? `submissions/${await currentUserId()}` : 'properties';
+    const path = `${prefix}/${crypto.randomUUID()}.${ext}`;
+    const { error } = await supabase.storage.from('property-images').upload(path, file, {
+      cacheControl: '31536000',
+      upsert: false,
+      contentType: file.type,
+    });
+    if (error) throw toError(error, 'Image upload failed.');
+    return supabase.storage.from('property-images').getPublicUrl(path).data.publicUrl;
   },
 
-  /**
-   * Schedule a site visit to Supabase
-   */
-  async scheduleVisit(visit: Omit<Visit, 'id' | 'createdAt' | 'status'>): Promise<Visit> {
-    const newVisit: Visit = {
-      ...visit,
-      id: `vis-${Date.now()}`,
-      status: 'scheduled',
-      createdAt: new Date().toISOString(),
-    };
-
-    if (isSupabaseConfigured()) {
-      try {
-        await supabase.from('property_visits').insert({
-          id: newVisit.id,
-          property_id: newVisit.propertyId,
-          user_id: newVisit.userId,
-          user_name: newVisit.userName,
-          user_phone: newVisit.userPhone,
-          scheduled_date: newVisit.scheduledDate,
-          scheduled_time: newVisit.scheduledTime,
-          status: newVisit.status,
-          notes: newVisit.notes,
-          created_at: newVisit.createdAt,
-        });
-      } catch (e) {
-        console.warn('Could not save visit to Supabase:', e);
-      }
-    }
-
-    try {
-      const stored = localStorage.getItem(STORAGE_VISITS_KEY);
-      const list: Visit[] = stored ? JSON.parse(stored) : [];
-      list.unshift(newVisit);
-      localStorage.setItem(STORAGE_VISITS_KEY, JSON.stringify(list));
-    } catch {}
-
-    return newVisit;
+  /** Best-effort removal of an uploaded image (only touches files in our own bucket). */
+  async deletePropertyImage(publicUrl: string): Promise<void> {
+    const marker = '/property-images/';
+    const idx = publicUrl.indexOf(marker);
+    if (idx === -1) return;
+    const path = publicUrl.slice(idx + marker.length);
+    const { error } = await supabase.storage.from('property-images').remove([path]);
+    if (error) throw toError(error);
   },
 
-  /**
-   * Fetch inquiries (Admin & Agent)
-   */
+  // ───────────────────────── Inquiries ─────────────────────────
+
+  async submitInquiry(
+    inquiry: Pick<Inquiry, 'propertyId' | 'userName' | 'userEmail' | 'userPhone' | 'message'>
+  ): Promise<Inquiry> {
+    const uid = await currentUserId();
+    const row = unwrap(
+      await supabase
+        .from('inquiries')
+        .insert({
+          property_id: inquiry.propertyId,
+          user_id: uid,
+          user_name: inquiry.userName,
+          user_email: inquiry.userEmail,
+          user_phone: inquiry.userPhone,
+          message: inquiry.message,
+        })
+        .select('*')
+        .single()
+    );
+    return mapInquiry(row);
+  },
+
   async getInquiries(): Promise<Inquiry[]> {
-    if (isSupabaseConfigured()) {
-      try {
-        const { data, error } = await supabase
-          .from('inquiries')
-          .select('*')
-          .order('created_at', { ascending: false });
-        if (!error && data && data.length > 0) {
-          return data.map((item: any) => ({
-            id: item.id,
-            propertyId: item.property_id,
-            userId: item.user_id,
-            userName: item.user_name,
-            userEmail: item.user_email,
-            userPhone: item.user_phone,
-            message: item.message,
-            status: item.status || 'pending',
-            createdAt: item.created_at,
-          }));
-        }
-      } catch (e) {
-        console.warn('Could not fetch inquiries from Supabase:', e);
-      }
-    }
-
-    try {
-      const stored = localStorage.getItem(STORAGE_INQUIRIES_KEY);
-      if (!stored) {
-        localStorage.setItem(STORAGE_INQUIRIES_KEY, JSON.stringify(DEFAULT_INQUIRIES));
-        return DEFAULT_INQUIRIES;
-      }
-      return JSON.parse(stored);
-    } catch {
-      return DEFAULT_INQUIRIES;
-    }
+    const rows = unwrap(await supabase.from('inquiries').select('*').order('created_at', { ascending: false }));
+    return (rows as any[]).map(mapInquiry);
   },
 
-  /**
-   * Update inquiry status
-   */
+  async getMyInquiries(): Promise<Inquiry[]> {
+    const uid = await currentUserId();
+    const rows = unwrap(
+      await supabase.from('inquiries').select('*').eq('user_id', uid).order('created_at', { ascending: false })
+    );
+    return (rows as any[]).map(mapInquiry);
+  },
+
+  async updateInquiry(
+    id: string,
+    patch: { status?: Inquiry['status']; adminNotes?: string; followUpAt?: string | null; agentId?: string | null }
+  ): Promise<Inquiry> {
+    const row: Record<string, unknown> = {};
+    if (patch.status !== undefined) row.status = patch.status;
+    if (patch.adminNotes !== undefined) row.admin_notes = patch.adminNotes;
+    if (patch.followUpAt !== undefined) row.follow_up_at = patch.followUpAt;
+    if (patch.agentId !== undefined) row.agent_id = patch.agentId;
+    const { data, error } = await supabase.from('inquiries').update(row).eq('id', id).select('*');
+    if (error) throw toError(error);
+    if (!data || data.length === 0) throw new Error('Inquiry was not updated. You may not have permission.');
+    return mapInquiry(data[0]);
+  },
+
   async updateInquiryStatus(id: string, status: Inquiry['status']): Promise<void> {
-    if (isSupabaseConfigured()) {
-      try {
-        await supabase.from('inquiries').update({ status }).eq('id', id);
-      } catch (e) {
-        console.warn('Supabase update inquiry failed:', e);
-      }
-    }
-
-    try {
-      const inqs = await this.getInquiries();
-      const updated = inqs.map((inq) => (inq.id === id ? { ...inq, status } : inq));
-      localStorage.setItem(STORAGE_INQUIRIES_KEY, JSON.stringify(updated));
-    } catch {}
+    await this.updateInquiry(id, { status });
   },
 
-  /**
-   * Delete inquiry
-   */
   async deleteInquiry(id: string): Promise<void> {
-    if (isSupabaseConfigured()) {
-      try {
-        await supabase.from('inquiries').delete().eq('id', id);
-      } catch (e) {}
-    }
-    try {
-      const inqs = await this.getInquiries();
-      localStorage.setItem(STORAGE_INQUIRIES_KEY, JSON.stringify(inqs.filter((i) => i.id !== id)));
-    } catch {}
+    const { data, error } = await supabase.from('inquiries').delete().eq('id', id).select('id');
+    if (error) throw toError(error);
+    if (!data || data.length === 0) throw new Error('Inquiry was not deleted. You may not have permission.');
   },
 
-  /**
-   * Fetch visits (Admin & Agent)
-   */
+  // ───────────────────────── Visits ─────────────────────────
+
+  async scheduleVisit(
+    visit: Pick<Visit, 'propertyId' | 'userName' | 'userPhone' | 'scheduledDate' | 'scheduledTime' | 'notes'>
+  ): Promise<Visit> {
+    const uid = await currentUserId();
+    const row = unwrap(
+      await supabase
+        .from('property_visits')
+        .insert({
+          property_id: visit.propertyId,
+          user_id: uid,
+          user_name: visit.userName,
+          user_phone: visit.userPhone,
+          scheduled_date: visit.scheduledDate,
+          scheduled_time: visit.scheduledTime,
+          notes: visit.notes ?? null,
+        })
+        .select('*')
+        .single()
+    );
+    return mapVisit(row);
+  },
+
   async getVisits(): Promise<Visit[]> {
-    if (isSupabaseConfigured()) {
-      try {
-        const { data, error } = await supabase
-          .from('property_visits')
-          .select('*')
-          .order('created_at', { ascending: false });
-        if (!error && data && data.length > 0) {
-          return data.map((item: any) => ({
-            id: item.id,
-            propertyId: item.property_id,
-            userId: item.user_id,
-            userName: item.user_name,
-            userPhone: item.user_phone,
-            scheduledDate: item.scheduled_date,
-            scheduledTime: item.scheduled_time,
-            status: item.status || 'scheduled',
-            notes: item.notes,
-            createdAt: item.created_at,
-          }));
-        }
-      } catch (e) {
-        console.warn('Could not fetch visits from Supabase:', e);
-      }
-    }
-
-    try {
-      const stored = localStorage.getItem(STORAGE_VISITS_KEY);
-      if (!stored) {
-        localStorage.setItem(STORAGE_VISITS_KEY, JSON.stringify(DEFAULT_VISITS));
-        return DEFAULT_VISITS;
-      }
-      return JSON.parse(stored);
-    } catch {
-      return DEFAULT_VISITS;
-    }
+    const rows = unwrap(
+      await supabase.from('property_visits').select('*').order('scheduled_date', { ascending: true })
+    );
+    return (rows as any[]).map(mapVisit);
   },
 
-  /**
-   * Update visit status
-   */
+  async getMyVisits(): Promise<Visit[]> {
+    const uid = await currentUserId();
+    const rows = unwrap(
+      await supabase.from('property_visits').select('*').eq('user_id', uid).order('scheduled_date', { ascending: true })
+    );
+    return (rows as any[]).map(mapVisit);
+  },
+
+  async updateVisit(
+    id: string,
+    patch: { status?: Visit['status']; agentId?: string | null; adminNotes?: string }
+  ): Promise<Visit> {
+    const row: Record<string, unknown> = {};
+    if (patch.status !== undefined) row.status = patch.status;
+    if (patch.agentId !== undefined) row.agent_id = patch.agentId;
+    if (patch.adminNotes !== undefined) row.admin_notes = patch.adminNotes;
+    const { data, error } = await supabase.from('property_visits').update(row).eq('id', id).select('*');
+    if (error) throw toError(error);
+    if (!data || data.length === 0) throw new Error('Visit was not updated. You may not have permission.');
+    return mapVisit(data[0]);
+  },
+
   async updateVisitStatus(id: string, status: Visit['status']): Promise<void> {
-    if (isSupabaseConfigured()) {
-      try {
-        await supabase.from('property_visits').update({ status }).eq('id', id);
-      } catch (e) {}
-    }
-    try {
-      const visits = await this.getVisits();
-      const updated = visits.map((v) => (v.id === id ? { ...v, status } : v));
-      localStorage.setItem(STORAGE_VISITS_KEY, JSON.stringify(updated));
-    } catch {}
+    await this.updateVisit(id, { status });
   },
 
-  /**
-   * Delete visit
-   */
   async deleteVisit(id: string): Promise<void> {
-    if (isSupabaseConfigured()) {
-      try {
-        await supabase.from('property_visits').delete().eq('id', id);
-      } catch (e) {}
-    }
-    try {
-      const visits = await this.getVisits();
-      localStorage.setItem(STORAGE_VISITS_KEY, JSON.stringify(visits.filter((v) => v.id !== id)));
-    } catch {}
+    const { data, error } = await supabase.from('property_visits').delete().eq('id', id).select('id');
+    if (error) throw toError(error);
+    if (!data || data.length === 0) throw new Error('Visit was not deleted. You may not have permission.');
   },
 
-  /**
-   * Fetch Agents list
-   */
+  // ───────────────────────── Agents (administration) ─────────────────────────
+
+  /** Full agent records incl. phone/email (signed-in users only; anon gets no contact columns). */
   async getAgents(): Promise<AgentInfo[]> {
-    try {
-      const stored = localStorage.getItem(STORAGE_AGENTS_KEY);
-      if (!stored) {
-        localStorage.setItem(STORAGE_AGENTS_KEY, JSON.stringify(localAgents));
-        return localAgents;
-      }
-      return JSON.parse(stored);
-    } catch {
-      return localAgents;
-    }
+    const rows = unwrap(await supabase.from('agents').select('*').order('created_at', { ascending: true }));
+    return (rows as any[]).map(mapAgent);
   },
 
-  /**
-   * Update Agent profile (photo, phone, areas, etc.)
-   */
-  async updateAgent(id: string, updates: Partial<AgentInfo>): Promise<AgentInfo[]> {
-    try {
-      const list = await this.getAgents();
-      const updated = list.map((a) => (a.id === id ? { ...a, ...updates } : a));
-      localStorage.setItem(STORAGE_AGENTS_KEY, JSON.stringify(updated));
-      return updated;
-    } catch {
-      return localAgents;
-    }
-  },
-
-  /**
-   * Get Notifications for Agents & Admin
-   */
-  async getNotifications(agentId?: string): Promise<AgentNotification[]> {
-    try {
-      const stored = localStorage.getItem(STORAGE_NOTIFICATIONS_KEY);
-      const list: AgentNotification[] = stored ? JSON.parse(stored) : DEFAULT_NOTIFICATIONS;
-      if (agentId) {
-        return list.filter((n) => n.agentId === agentId || n.agentId === 'all');
-      }
-      return list;
-    } catch {
-      return DEFAULT_NOTIFICATIONS;
-    }
-  },
-
-  /**
-   * Create an instant Notification for Agent (Priya Reddy, etc.)
-   */
-  async createNotification(
-    notification: Omit<AgentNotification, 'id' | 'createdAt' | 'isRead'>
-  ): Promise<AgentNotification> {
-    const newNotif: AgentNotification = {
-      ...notification,
-      id: `notif-${Date.now()}`,
-      isRead: false,
-      createdAt: new Date().toISOString(),
-    };
-
-    try {
-      const current = await this.getNotifications();
-      const updated = [newNotif, ...current];
-      localStorage.setItem(STORAGE_NOTIFICATIONS_KEY, JSON.stringify(updated));
-    } catch {}
-
-    return newNotif;
-  },
-
-  /**
-   * Mark notification as read
-   */
-  async markNotificationAsRead(id: string): Promise<void> {
-    try {
-      const current = await this.getNotifications();
-      const updated = current.map((n) => (n.id === id ? { ...n, isRead: true } : n));
-      localStorage.setItem(STORAGE_NOTIFICATIONS_KEY, JSON.stringify(updated));
-    } catch {}
-  },
-
-  /**
-   * Mark all notifications as read
-   */
-  async markAllNotificationsAsRead(agentId?: string): Promise<void> {
-    try {
-      const current = await this.getNotifications();
-      const updated = current.map((n) =>
-        !agentId || n.agentId === agentId ? { ...n, isRead: true } : n
-      );
-      localStorage.setItem(STORAGE_NOTIFICATIONS_KEY, JSON.stringify(updated));
-    } catch {}
-  },
-
-  /**
-   * Fetch all areas / places (CRUD Read)
-   */
-  async getLocalities(): Promise<LocalityInfo[]> {
-    try {
-      const stored = localStorage.getItem(STORAGE_LOCALITIES_KEY);
-      const deleted: string[] = JSON.parse(localStorage.getItem(STORAGE_DELETED_LOCALITIES_KEY) || '[]');
-      let list: LocalityInfo[] = stored ? JSON.parse(stored) : korutlaLocalities;
-      return list.filter((l) => !deleted.includes(l.slug));
-    } catch {
-      return korutlaLocalities;
-    }
-  },
-
-  /**
-   * Create new Area / Place (CRUD Create)
-   */
-  async createLocality(loc: LocalityInfo): Promise<LocalityInfo> {
-    try {
-      const list = await this.getLocalities();
-      const updated = [loc, ...list.filter((l) => l.slug !== loc.slug)];
-      localStorage.setItem(STORAGE_LOCALITIES_KEY, JSON.stringify(updated));
-      return loc;
-    } catch {
-      return loc;
-    }
-  },
-
-  /**
-   * Update Area / Place (CRUD Update)
-   */
-  async updateLocality(slug: string, updates: Partial<LocalityInfo>): Promise<LocalityInfo | null> {
-    try {
-      const list = await this.getLocalities();
-      const updated = list.map((l) => (l.slug === slug ? { ...l, ...updates } : l));
-      localStorage.setItem(STORAGE_LOCALITIES_KEY, JSON.stringify(updated));
-      return updated.find((l) => l.slug === (updates.slug || slug)) || null;
-    } catch {
-      return null;
-    }
-  },
-
-  /**
-   * Delete Area / Place (CRUD Delete)
-   */
-  async deleteLocality(slug: string): Promise<boolean> {
-    try {
-      const list = await this.getLocalities();
-      const filtered = list.filter((l) => l.slug !== slug);
-      localStorage.setItem(STORAGE_LOCALITIES_KEY, JSON.stringify(filtered));
-
-      const deleted: string[] = JSON.parse(localStorage.getItem(STORAGE_DELETED_LOCALITIES_KEY) || '[]');
-      if (!deleted.includes(slug)) {
-        deleted.push(slug);
-        localStorage.setItem(STORAGE_DELETED_LOCALITIES_KEY, JSON.stringify(deleted));
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  },
-
-  /**
-   * Create new Agent (CRUD Create)
-   */
   async createAgent(agent: AgentInfo): Promise<AgentInfo> {
-    try {
-      const list = await this.getAgents();
-      const updated = [agent, ...list.filter((a) => a.id !== agent.id)];
-      localStorage.setItem(STORAGE_AGENTS_KEY, JSON.stringify(updated));
-      return agent;
-    } catch {
-      return agent;
-    }
+    const row = unwrap(
+      await supabase
+        .from('agents')
+        .insert({ id: `agent-${crypto.randomUUID().slice(0, 8)}`, ...agentToRow(agent) })
+        .select('*')
+        .single()
+    );
+    return mapAgent(row);
   },
 
-  /**
-   * Delete Agent (CRUD Delete)
-   */
-  async deleteAgent(id: string): Promise<boolean> {
-    try {
-      const list = await this.getAgents();
-      const updated = list.filter((a) => a.id !== id);
-      localStorage.setItem(STORAGE_AGENTS_KEY, JSON.stringify(updated));
-      return true;
-    } catch {
-      return false;
-    }
+  async updateAgent(id: string, updates: Partial<AgentInfo>): Promise<AgentInfo[]> {
+    const { data, error } = await supabase.from('agents').update(agentToRow(updates)).eq('id', id).select('id');
+    if (error) throw toError(error);
+    if (!data || data.length === 0) throw new Error('Agent was not updated. You may not have permission.');
+    return this.getAgents();
   },
 
-  /**
-   * Sync and toggle favorites
-   */
-  async syncFavorite(userId: string, propertyId: string, add: boolean) {
-    if (isSupabaseConfigured() && userId) {
-      try {
-        if (add) {
-          await supabase.from('saved_properties').insert({
-            user_id: userId,
-            property_id: propertyId,
-          });
-        } else {
-          await supabase
-            .from('saved_properties')
-            .eq('user_id', userId)
-            .eq('property_id', propertyId)
-            .delete();
-        }
-      } catch (e) {
-        console.warn('Could not sync favorite to Supabase:', e);
-      }
-    }
+  async deleteAgent(id: string): Promise<void> {
+    const { data, error } = await supabase.from('agents').delete().eq('id', id).select('id');
+    if (error) throw toError(error);
+    if (!data || data.length === 0) throw new Error('Agent was not deleted. You may not have permission.');
+  },
+
+  // ───────────────────────── Notifications (created by database triggers) ─────────────────────────
+
+  async getNotifications(agentId?: string): Promise<AgentNotification[]> {
+    let q = supabase
+      .from('notifications')
+      .select('*, agent:agents(name)')
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (agentId) q = q.eq('agent_id', agentId);
+    const rows = unwrap(await q);
+    return (rows as any[]).map((r) => mapNotification(r, r.agent?.name ?? ''));
+  },
+
+  async markNotificationAsRead(id: string): Promise<void> {
+    const { error } = await supabase.from('notifications').update({ is_read: true }).eq('id', id);
+    if (error) throw toError(error);
+  },
+
+  async markAllNotificationsAsRead(agentId?: string): Promise<void> {
+    let q = supabase.from('notifications').update({ is_read: true }).eq('is_read', false);
+    if (agentId) q = q.eq('agent_id', agentId);
+    const { error } = await q;
+    if (error) throw toError(error);
+  },
+
+  // ───────────────────────── Localities ─────────────────────────
+
+  async getLocalities(): Promise<LocalityInfo[]> {
+    const [locRes, propRes] = await Promise.all([
+      supabase.from('localities').select('*').order('name', { ascending: true }),
+      supabase.from('properties').select('locality').eq('publish_status', 'published'),
+    ]);
+    const rows = unwrap(locRes) as any[];
+    const counts = new Map<string, number>();
+    ((unwrap(propRes) as any[]) ?? []).forEach((p) => {
+      const key = String(p.locality ?? '').toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    });
+    return rows.map((r) => mapLocality(r, counts.get(String(r.name).toLowerCase()) ?? 0));
+  },
+
+  async createLocality(loc: LocalityInfo): Promise<LocalityInfo> {
+    const slug = loc.slug?.trim() || slugify(loc.name);
+    if (!slug) throw new Error('Locality name is required.');
+    const row = unwrap(
+      await supabase
+        .from('localities')
+        .insert({
+          slug,
+          name: loc.name,
+          city: loc.city,
+          description: loc.description,
+          avg_price: loc.avgPrice,
+          image: loc.image,
+          highlights: loc.highlights,
+        })
+        .select('*')
+        .single()
+    );
+    return mapLocality(row);
+  },
+
+  async updateLocality(slug: string, updates: Partial<LocalityInfo>): Promise<LocalityInfo> {
+    const row: Record<string, unknown> = {
+      name: updates.name,
+      city: updates.city,
+      description: updates.description,
+      avg_price: updates.avgPrice,
+      image: updates.image,
+      highlights: updates.highlights,
+    };
+    Object.keys(row).forEach((k) => row[k] === undefined && delete row[k]);
+    const { data, error } = await supabase.from('localities').update(row).eq('slug', slug).select('*');
+    if (error) throw toError(error);
+    if (!data || data.length === 0) throw new Error('Locality was not updated. You may not have permission.');
+    return mapLocality(data[0]);
+  },
+
+  async deleteLocality(slug: string): Promise<void> {
+    const { data, error } = await supabase.from('localities').delete().eq('slug', slug).select('slug');
+    if (error) throw toError(error);
+    if (!data || data.length === 0) throw new Error('Locality was not deleted. You may not have permission.');
+  },
+
+  // ───────────────────────── Saved properties ─────────────────────────
+
+  async getSavedPropertyIds(): Promise<string[]> {
+    const uid = await currentUserId();
+    const rows = unwrap(await supabase.from('saved_properties').select('property_id').eq('user_id', uid));
+    return (rows as any[]).map((r) => r.property_id);
+  },
+
+  async saveProperty(propertyId: string): Promise<void> {
+    const uid = await currentUserId();
+    const { error } = await supabase
+      .from('saved_properties')
+      .upsert({ user_id: uid, property_id: propertyId }, { onConflict: 'user_id,property_id', ignoreDuplicates: true });
+    if (error) throw toError(error);
+  },
+
+  async unsaveProperty(propertyId: string): Promise<void> {
+    const uid = await currentUserId();
+    const { error } = await supabase.from('saved_properties').delete().eq('user_id', uid).eq('property_id', propertyId);
+    if (error) throw toError(error);
+  },
+
+  // ───────────────────────── Reviews ─────────────────────────
+
+  async getApprovedReviews(): Promise<Review[]> {
+    const rows = unwrap(
+      await supabase
+        .from('reviews')
+        .select('id,property_id,user_name,user_photo,rating,comment,created_at,is_approved')
+        .eq('is_approved', true)
+        .order('created_at', { ascending: false })
+    );
+    return (rows as any[]).map(mapReview);
+  },
+
+  async getAllReviews(): Promise<Review[]> {
+    const rows = unwrap(await supabase.from('reviews').select('*').order('created_at', { ascending: false }));
+    return (rows as any[]).map(mapReview);
+  },
+
+  async submitReview(review: { propertyId: string; userName: string; rating: number; comment: string }): Promise<void> {
+    const uid = await currentUserId();
+    const { error } = await supabase.from('reviews').insert({
+      property_id: review.propertyId,
+      user_id: uid,
+      user_name: review.userName,
+      rating: review.rating,
+      comment: review.comment,
+    });
+    if (error) throw toError(error);
+  },
+
+  async setReviewApproved(id: string, approved: boolean): Promise<void> {
+    const { data, error } = await supabase.from('reviews').update({ is_approved: approved }).eq('id', id).select('id');
+    if (error) throw toError(error);
+    if (!data || data.length === 0) throw new Error('Review was not updated. You may not have permission.');
+  },
+
+  async deleteReview(id: string): Promise<void> {
+    const { data, error } = await supabase.from('reviews').delete().eq('id', id).select('id');
+    if (error) throw toError(error);
+    if (!data || data.length === 0) throw new Error('Review was not deleted. You may not have permission.');
+  },
+
+  // ───────────────────────── Administration ─────────────────────────
+
+  async getAdminStats(): Promise<AdminStats> {
+    const { data, error } = await supabase.rpc('admin_dashboard_stats');
+    if (error) throw toError(error);
+    return mapStats(data as Record<string, any>);
+  },
+
+  async getAdminUsers(): Promise<AdminUserRow[]> {
+    const { data, error } = await supabase.rpc('admin_list_users');
+    if (error) throw toError(error);
+    return ((data as any[]) ?? []).map(mapAdminUser);
+  },
+
+  async setUserRole(userId: string, role: Exclude<User['role'], 'admin'>): Promise<void> {
+    const { error } = await supabase.rpc('admin_set_user_role', { target: userId, new_role: role });
+    if (error) throw toError(error);
+  },
+
+  async setUserActive(userId: string, active: boolean): Promise<void> {
+    const { error } = await supabase.rpc('admin_set_user_active', { target: userId, active });
+    if (error) throw toError(error);
+  },
+
+  async updateUserProfile(userId: string, patch: { name?: string; phone?: string }): Promise<void> {
+    const { data, error } = await supabase.from('profiles').update(patch).eq('id', userId).select('id');
+    if (error) throw toError(error);
+    if (!data || data.length === 0) throw new Error('Profile was not updated. You may not have permission.');
+  },
+
+  async getActivityLog(limit = 25): Promise<ActivityLogEntry[]> {
+    const rows = unwrap(
+      await supabase.from('admin_activity_log').select('*').order('created_at', { ascending: false }).limit(limit)
+    );
+    return (rows as any[]).map(mapActivity);
   },
 };
-
-export default supabaseService;

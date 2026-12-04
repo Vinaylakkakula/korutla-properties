@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { MapPin, ArrowUpRight } from 'lucide-react';
 import { cities } from '../../data/locations';
+import { propertyService } from '../../services/propertyService';
 import SectionHeading from '../ui/SectionHeading';
 
 export const ExploreCitiesSection: React.FC = () => {
@@ -51,7 +52,7 @@ export const ExploreCitiesSection: React.FC = () => {
                     {city.name}
                   </h3>
                   <p className="text-xs text-ivory-300 font-light mt-1 line-clamp-1">
-                    {city.propertyCount}+ Verified Properties
+                    {propertyService.getPropertiesByCity(city.name).length} Listings
                   </p>
                 </div>
               </Link>

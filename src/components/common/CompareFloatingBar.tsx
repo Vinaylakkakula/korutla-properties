@@ -3,10 +3,11 @@ import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Scale, X, ArrowRight } from 'lucide-react';
 import { useFavorites } from '../../context/FavoritesContext';
-import { properties } from '../../data/properties';
+import { propertyService } from '../../services/propertyService';
 import Button from '../ui/Button';
 
 export const CompareFloatingBar: React.FC = () => {
+  const properties = propertyService.getAllProperties();
   const { compareList, removeFromCompare, clearCompare } = useFavorites();
 
   if (compareList.length === 0) return null;

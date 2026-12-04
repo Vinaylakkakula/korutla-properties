@@ -466,7 +466,7 @@ export const Navbar: React.FC = () => {
                   className="w-full"
                   onClick={() => setMobileMenuOpen(false)}
                 >
-                  Sign In / Sign Up
+                  Sign In
                 </Button>
               )}
             </div>

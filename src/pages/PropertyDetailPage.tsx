@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -34,6 +34,8 @@ import {
   copyToClipboard,
 } from '../utils/format';
 import { useFavorites } from '../context/FavoritesContext';
+import { useAuth } from '../context/AuthContext';
+import { Property } from '../types/property';
 import { useToast } from '../context/ToastContext';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
@@ -43,29 +45,58 @@ import Textarea from '../components/ui/Textarea';
 import PropertyCard from '../components/ui/PropertyCard';
 import SectionHeading from '../components/ui/SectionHeading';
 
+/**
+ * Loads the protected detail record for the signed-in user. The route is wrapped in
+ * <RequireAuth>, and the database independently refuses the sensitive columns
+ * (street address, gallery, agent phone/email) to anonymous requests.
+ */
 export const PropertyDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
-  const { isFavorite, toggleFavorite, isInCompare, addToCompare } = useFavorites();
-  const { addToast } = useToast();
+  const [state, setState] = useState<{
+    status: 'loading' | 'ready' | 'notfound' | 'error';
+    property?: Property;
+    message?: string;
+  }>({ status: 'loading' });
 
-  const property = propertyService.getPropertyById(id || '');
+  const load = useCallback(() => {
+    if (!id) {
+      setState({ status: 'notfound' });
+      return;
+    }
+    setState({ status: 'loading' });
+    propertyService
+      .loadDetails(id)
+      .then((p) => setState(p ? { status: 'ready', property: p } : { status: 'notfound' }))
+      .catch((e: unknown) =>
+        setState({ status: 'error', message: e instanceof Error ? e.message : 'Could not load this property.' })
+      );
+  }, [id]);
 
-  // Active gallery image
-  const [activeImageIndex, setActiveImageIndex] = useState(0);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
+  useEffect(() => {
+    load();
+  }, [load]);
 
-  // Inquiry modal state
-  const [inquiryModalOpen, setInquiryModalOpen] = useState(false);
-  const [inquirySubmitted, setInquirySubmitted] = useState(false);
-  const [inquiryName, setInquiryName] = useState('');
-  const [inquiryEmail, setInquiryEmail] = useState('');
-  const [inquiryPhone, setInquiryPhone] = useState('');
-  const [inquiryMessage, setInquiryMessage] = useState(
-    property ? `Hello, I am interested in "${property.title}". Please share more details.` : ''
-  );
+  if (state.status === 'loading') {
+    return (
+      <div className="pt-40 pb-24 flex justify-center" role="status" aria-label="Loading property">
+        <div className="w-10 h-10 border-4 border-forest/20 border-t-forest rounded-full animate-spin" />
+      </div>
+    );
+  }
 
-  if (!property) {
+  if (state.status === 'error') {
+    return (
+      <div className="pt-32 pb-24 max-w-xl mx-auto px-4 text-center">
+        <h2 className="font-serif text-3xl font-bold text-forest mb-3">Could not load property</h2>
+        <p className="text-sm text-mutedGray mb-6 break-words">{state.message}</p>
+        <Button variant="primary" size="md" onClick={load}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
+  if (state.status === 'notfound' || !state.property) {
     return (
       <div className="pt-32 pb-24 max-w-xl mx-auto px-4 text-center">
         <h2 className="font-serif text-3xl font-bold text-forest mb-3">Property Not Found</h2>
@@ -78,6 +109,29 @@ export const PropertyDetailPage: React.FC = () => {
       </div>
     );
   }
+
+  return <PropertyDetailContent key={state.property.id} property={state.property} />;
+};
+
+const PropertyDetailContent: React.FC<{ property: Property }> = ({ property }) => {
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const { isFavorite, toggleFavorite, isInCompare, addToCompare } = useFavorites();
+  const { addToast } = useToast();
+
+  // Active gallery image
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  // Inquiry modal state
+  const [inquiryModalOpen, setInquiryModalOpen] = useState(false);
+  const [inquirySubmitted, setInquirySubmitted] = useState(false);
+  const [inquiryName, setInquiryName] = useState(user?.name && user.name !== 'Member' ? user.name : '');
+  const [inquiryEmail, setInquiryEmail] = useState(user?.email ?? '');
+  const [inquiryPhone, setInquiryPhone] = useState(user?.phone ?? '');
+  const [inquiryMessage, setInquiryMessage] = useState(
+    `Hello, I am interested in "${property.title}". Please share more details.`
+  );
 
   const favorite = isFavorite(property.id);
   const inCompare = isInCompare(property.id);
@@ -99,37 +153,35 @@ export const PropertyDetailPage: React.FC = () => {
     }
   };
 
-  const handleInquirySubmit = (e: React.FormEvent) => {
+  const [inquirySending, setInquirySending] = useState(false);
+
+  const handleInquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inquiryName || !inquiryPhone) {
+    if (!inquiryName.trim() || !inquiryPhone.trim()) {
       addToast('Please provide your name and phone number', 'error');
       return;
     }
-    supabaseService.submitInquiry({
-      propertyId: property.id,
-      userId: `usr-${Date.now()}`,
-      userName: inquiryName,
-      userEmail: inquiryEmail || 'inquirer@example.com',
-      userPhone: inquiryPhone,
-      message: inquiryMessage || `Inquiry regarding ${property.title}`,
-    });
-
-    // Create real-time notification for Priya Reddy / Assigned Agent
-    supabaseService.createNotification({
-      agentId: property.agent.id,
-      agentName: property.agent.name,
-      type: 'inquiry',
-      title: 'New Property Inquiry',
-      message: `${inquiryName} sent an inquiry for "${property.title}": ${inquiryMessage || 'Details requested'}`,
-      propertyId: property.id,
-      propertyTitle: property.title,
-      customerName: inquiryName,
-      customerPhone: inquiryPhone,
-      customerEmail: inquiryEmail,
-    });
-
-    setInquirySubmitted(true);
-    addToast(`Inquiry saved! Notification dispatched to agent ${property.agent.name}.`, 'success');
+    if (!inquiryEmail.trim()) {
+      addToast('Please provide your email address', 'error');
+      return;
+    }
+    setInquirySending(true);
+    try {
+      await supabaseService.submitInquiry({
+        propertyId: property.id,
+        userName: inquiryName.trim(),
+        userEmail: inquiryEmail.trim(),
+        userPhone: inquiryPhone.trim(),
+        message: inquiryMessage.trim() || `Inquiry regarding ${property.title}`,
+      });
+      // The agent/admin notification is created by a database trigger.
+      setInquirySubmitted(true);
+      addToast('Inquiry sent. The listing agent will contact you soon.', 'success');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Could not send your inquiry. Please try again.', 'error');
+    } finally {
+      setInquirySending(false);
+    }
   };
 
   return (
@@ -773,7 +825,7 @@ export const PropertyDetailPage: React.FC = () => {
               >
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" size="md">
+              <Button type="submit" variant="primary" size="md" isLoading={inquirySending}>
                 Submit Inquiry
               </Button>
             </div>

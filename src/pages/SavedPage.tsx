@@ -2,12 +2,13 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { Heart, Trash2, Scale, ArrowRight, Building } from 'lucide-react';
 import { useFavorites } from '../context/FavoritesContext';
-import { properties } from '../data/properties';
+import { propertyService } from '../services/propertyService';
 import PropertyCard from '../components/ui/PropertyCard';
 import Button from '../components/ui/Button';
 import SectionHeading from '../components/ui/SectionHeading';
 
 export const SavedPage: React.FC = () => {
+  const properties = propertyService.getAllProperties();
   const { favorites, clearFavorites, compareList } = useFavorites();
 
   const savedProperties = properties.filter((p) => favorites.includes(p.id));

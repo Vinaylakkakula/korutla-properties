@@ -1,200 +1,287 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+/**
+ * Authentication context — passwordless OTP via the official Supabase Auth SDK.
+ *
+ *  - Email OTP:  supabase.auth.signInWithOtp({ email })  +  verifyOtp({ type: 'email' })
+ *  - Phone OTP:  supabase.auth.signInWithOtp({ phone })  +  verifyOtp({ type: 'sms' })
+ *    (requires an SMS provider configured in Supabase; SMS is NOT free)
+ *
+ * The session is persisted and restored by supabase-js (localStorage, synced across tabs).
+ * The user's role comes from the database `profiles` row — never from user_metadata,
+ * never from the email address and never from localStorage.
+ */
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
 import { User } from '../types/property';
-import { users } from '../data/users';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+
+export type AuthErrorCode =
+  | 'invalid_or_expired'
+  | 'rate_limited'
+  | 'network'
+  | 'provider_not_configured'
+  | 'user_not_found'
+  | 'disabled'
+  | 'unknown';
+
+export class AuthFlowError extends Error {
+  code: AuthErrorCode;
+  constructor(code: AuthErrorCode, message: string) {
+    super(message);
+    this.code = code;
+    this.name = 'AuthFlowError';
+  }
+}
+
+function classifyAuthError(err: unknown): AuthFlowError {
+  const e = err as { message?: string; status?: number; name?: string; code?: string } | null;
+  const msg = (e?.message ?? '').toLowerCase();
+  const code = (e?.code ?? '').toLowerCase();
+
+  if (e?.name === 'AuthRetryableFetchError' || msg.includes('failed to fetch') || msg.includes('network')) {
+    return new AuthFlowError('network', 'Network problem. Check your connection and try again.');
+  }
+  if (e?.status === 429 || msg.includes('rate limit') || msg.includes('too many') || code.includes('rate_limit')) {
+    return new AuthFlowError('rate_limited', 'Too many attempts. Please wait a minute before trying again.');
+  }
+  if (msg.includes('sms') || msg.includes('phone provider') || msg.includes('unsupported phone') || code === 'sms_send_failed') {
+    return new AuthFlowError(
+      'provider_not_configured',
+      'Phone OTP is not available right now (SMS provider not configured). Please use Email OTP.'
+    );
+  }
+  if (msg.includes('signups not allowed') || msg.includes('user not found') || code === 'otp_disabled') {
+    return new AuthFlowError('user_not_found', 'No account found for this address.');
+  }
+  if (msg.includes('banned') || msg.includes('user is banned')) {
+    return new AuthFlowError('disabled', 'This account has been disabled. Contact support.');
+  }
+  if (msg.includes('expired') || msg.includes('invalid') || code === 'otp_expired') {
+    // Supabase returns one message for both cases ("Token has expired or is invalid").
+    return new AuthFlowError('invalid_or_expired', 'That code is incorrect or has expired. Check it or request a new one.');
+  }
+  return new AuthFlowError('unknown', (e?.message as string) || 'Something went wrong. Please try again.');
+}
 
 interface AuthContextType {
   user: User | null;
+  session: Session | null;
+  /** True until the stored session (and profile) have been restored on first load. */
+  loading: boolean;
   isAuthenticated: boolean;
+  /** Role verified from the database profile. Server-side RLS enforces it independently. */
   isAdmin: boolean;
-  isLiveSupabase: boolean;
-  signIn: (email: string, password?: string) => Promise<boolean> | boolean;
-  adminSignIn: (passcodeOrPassword: string) => boolean;
-  signUp: (userData: Partial<User> & { password?: string }) => Promise<void> | void;
-  signOut: () => void;
-  updateProfile: (data: Partial<User>) => void;
+  sendEmailOtp: (email: string, opts?: { createUser?: boolean }) => Promise<void>;
+  verifyEmailOtp: (email: string, token: string) => Promise<void>;
+  sendPhoneOtp: (phoneE164: string, opts?: { createUser?: boolean }) => Promise<void>;
+  verifyPhoneOtp: (phoneE164: string, token: string) => Promise<void>;
+  signOut: () => Promise<void>;
+  updateProfile: (data: { name?: string; phone?: string }) => Promise<void>;
+  refreshProfile: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-const USER_KEY = 'korutla_properties_auth_user';
+
+const DEFAULT_PHOTO = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&q=80';
+
+function toUser(row: Record<string, any>, session: Session): User {
+  return {
+    id: row.id,
+    name: row.name || 'Member',
+    email: row.email || session.user.email || '',
+    phone: row.phone || session.user.phone || '',
+    photo: row.photo || DEFAULT_PHOTO,
+    role: row.role ?? 'buyer',
+    favorites: [],
+    createdAt: row.created_at ?? session.user.created_at,
+    isActive: row.is_active !== false,
+    emailVerified: Boolean(session.user.email_confirmed_at),
+    phoneVerified: Boolean(session.user.phone_confirmed_at),
+  };
+}
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const isLiveSupabase = isSupabaseConfigured();
+  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [sessionReady, setSessionReady] = useState(false);
+  const [profileReady, setProfileReady] = useState(false);
+  const loadedFor = useRef<string | null>(null);
 
-  const [user, setUser] = useState<User | null>(() => {
-    try {
-      const stored = localStorage.getItem(USER_KEY);
-      return stored ? JSON.parse(stored) : null; // Default to signed-out state
-    } catch {
-      return null;
-    }
-  });
-
-  // Keep local storage in sync
+  // 1) Restore the stored session and follow auth changes (also fires for other tabs).
   useEffect(() => {
-    try {
-      if (user) {
-        localStorage.setItem(USER_KEY, JSON.stringify(user));
-      } else {
-        localStorage.removeItem(USER_KEY);
-      }
-    } catch (e) {
-      console.error('Failed to sync user auth state', e);
+    if (!isSupabaseConfigured()) {
+      setSessionReady(true);
+      setProfileReady(true);
+      return;
     }
-  }, [user]);
-
-  // Listen to Supabase Auth state if configured
-  useEffect(() => {
-    if (!isLiveSupabase) return;
-
-    supabase.auth.getUser().then(({ data }) => {
-      if (data?.user) {
-        const u = data.user;
-        setUser((prev) => ({
-          id: u.id,
-          name: u.user_metadata?.name || u.email?.split('@')[0] || 'Member',
-          email: u.email || '',
-          phone: u.user_metadata?.phone || '+91 98490 50532',
-          photo: u.user_metadata?.photo || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&q=80',
-          role: u.user_metadata?.role || 'buyer',
-          favorites: prev?.favorites || [],
-          createdAt: u.created_at || new Date().toISOString(),
-        }));
-      }
+    let active = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      setSession(data.session);
+      setSessionReady(true);
     });
-  }, [isLiveSupabase]);
-
-  const signIn = async (email: string, password?: string): Promise<boolean> => {
-    if (isLiveSupabase && password) {
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-      if (!error && data?.user) {
-        const u = data.user;
-        setUser({
-          id: u.id,
-          name: u.user_metadata?.name || email.split('@')[0],
-          email: u.email || email,
-          phone: u.user_metadata?.phone || '+91 98490 50532',
-          photo: u.user_metadata?.photo || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&q=80',
-          role: u.user_metadata?.role || 'buyer',
-          favorites: [],
-          createdAt: u.created_at || new Date().toISOString(),
-        });
-        return true;
-      }
-    }
-
-    // Local / Demo Account fallback
-    const existing = users.find((u: User) => u.email.toLowerCase() === email.toLowerCase());
-    if (existing) {
-      setUser(existing);
-    } else {
-      const demoUser: User = {
-        id: `user-${Date.now()}`,
-        name: email.split('@')[0],
-        email,
-        phone: '+91 98490 50532',
-        photo: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&q=80',
-        role: email.includes('admin') ? 'admin' : 'buyer',
-        favorites: ['prop-1', 'prop-3'],
-        createdAt: new Date().toISOString(),
-      };
-      setUser(demoUser);
-    }
-    return true;
-  };
-
-  const adminSignIn = (passcodeOrPassword: string): boolean => {
-    const validCodes = ['admin', 'admin123', 'admin505326', '505326', 'korutlaadmin'];
-    const cleaned = passcodeOrPassword.trim().toLowerCase();
-
-    if (validCodes.includes(cleaned)) {
-      const adminUser: User = users.find((u) => u.role === 'admin') || {
-        id: 'admin-1',
-        name: 'Admin Controller',
-        email: 'admin@korutlaproperties.com',
-        phone: '+91 94401 50532',
-        photo: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=200&q=80',
-        role: 'admin',
-        favorites: [],
-        createdAt: '2024-01-01T00:00:00Z',
-      };
-      setUser(adminUser);
-      return true;
-    }
-    return false;
-  };
-
-  const signUp = async (userData: Partial<User> & { password?: string }) => {
-    if (isLiveSupabase && userData.email && userData.password) {
-      await supabase.auth.signUp({
-        email: userData.email,
-        password: userData.password,
-        options: {
-          data: {
-            name: userData.name,
-            phone: userData.phone,
-            role: userData.role || 'buyer',
-          },
-        },
-      });
-    }
-
-    const newUser: User = {
-      id: `user-${Date.now()}`,
-      name: userData.name || 'New Member',
-      email: userData.email || 'user@korutlaproperties.com',
-      phone: userData.phone || '+91 98490 50532',
-      photo: userData.photo || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&q=80',
-      role: userData.role || 'buyer',
-      favorites: [],
-      createdAt: new Date().toISOString(),
+    // Callback must stay synchronous: never await supabase calls inside it.
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
+      setSession(next);
+      setSessionReady(true);
+    });
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
     };
-    setUser(newUser);
-  };
+  }, []);
 
-  const signOut = () => {
-    if (isLiveSupabase) {
-      supabase.auth.signOut();
+  // 2) Load (or create) the profile whenever the signed-in user changes.
+  const loadProfile = useCallback(async (s: Session) => {
+    const { data, error } = await supabase.from('profiles').select('*').eq('id', s.user.id).maybeSingle();
+    if (error) throw error;
+    let row = data as Record<string, any> | null;
+    if (!row) {
+      // Trigger normally creates it; create/retrieve defensively (role is forced to 'buyer' by RLS).
+      const ins = await supabase
+        .from('profiles')
+        .insert({
+          id: s.user.id,
+          email: s.user.email ?? null,
+          phone: s.user.phone || null,
+          name: (s.user.email ?? '').split('@')[0] || 'Member',
+          role: 'buyer',
+        })
+        .select('*')
+        .maybeSingle();
+      if (ins.error) throw ins.error;
+      row = ins.data as Record<string, any> | null;
     }
+    if (!row) throw new Error('Profile could not be loaded.');
+    if (row.is_active === false) {
+      await supabase.auth.signOut();
+      throw new AuthFlowError('disabled', 'This account has been disabled. Contact support.');
+    }
+    setUser(toUser(row, s));
+  }, []);
+
+  useEffect(() => {
+    if (!sessionReady) return;
+    if (!session) {
+      loadedFor.current = null;
+      setUser(null);
+      setProfileReady(true);
+      return;
+    }
+    if (loadedFor.current === session.user.id) {
+      setProfileReady(true);
+      return;
+    }
+    loadedFor.current = session.user.id;
+    setProfileReady(false);
+    loadProfile(session)
+      .catch((e) => {
+        console.error('Failed to load profile', e);
+        // Keep the user signed in with a minimal, non-privileged identity.
+        setUser(
+          toUser(
+            { id: session.user.id, role: 'buyer', created_at: session.user.created_at },
+            session
+          )
+        );
+      })
+      .finally(() => setProfileReady(true));
+  }, [session, sessionReady, loadProfile]);
+
+  const sendEmailOtp = useCallback(async (email: string, opts?: { createUser?: boolean }) => {
+    try {
+      const { error } = await supabase.auth.signInWithOtp({
+        email: email.trim().toLowerCase(),
+        options: { shouldCreateUser: opts?.createUser ?? true },
+      });
+      if (error) throw error;
+    } catch (e) {
+      throw classifyAuthError(e);
+    }
+  }, []);
+
+  const verifyEmailOtp = useCallback(async (email: string, token: string) => {
+    try {
+      const { error } = await supabase.auth.verifyOtp({
+        email: email.trim().toLowerCase(),
+        token: token.trim(),
+        type: 'email',
+      });
+      if (error) throw error;
+    } catch (e) {
+      throw classifyAuthError(e);
+    }
+  }, []);
+
+  const sendPhoneOtp = useCallback(async (phone: string, opts?: { createUser?: boolean }) => {
+    try {
+      const { error } = await supabase.auth.signInWithOtp({
+        phone,
+        options: { shouldCreateUser: opts?.createUser ?? true, channel: 'sms' },
+      });
+      if (error) throw error;
+    } catch (e) {
+      throw classifyAuthError(e);
+    }
+  }, []);
+
+  const verifyPhoneOtp = useCallback(async (phone: string, token: string) => {
+    try {
+      const { error } = await supabase.auth.verifyOtp({ phone, token: token.trim(), type: 'sms' });
+      if (error) throw error;
+    } catch (e) {
+      throw classifyAuthError(e);
+    }
+  }, []);
+
+  const signOut = useCallback(async () => {
+    // scope 'local' ends this browser's session; the auth listener clears state.
+    const { error } = await supabase.auth.signOut({ scope: 'local' });
+    if (error) throw classifyAuthError(error);
     setUser(null);
-  };
+  }, []);
 
-  const updateProfile = (data: Partial<User>) => {
-    if (!user) return;
-    const updated = { ...user, ...data };
-    setUser(updated);
-
-    if (isLiveSupabase) {
-      supabase.from('profiles').update({
-        name: updated.name,
-        phone: updated.phone,
-      }).eq('id', user.id);
-    }
-  };
-
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        isAuthenticated: !!user,
-        isAdmin: user?.role === 'admin',
-        isLiveSupabase,
-        signIn,
-        adminSignIn,
-        signUp,
-        signOut,
-        updateProfile,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const updateProfile = useCallback(
+    async (data: { name?: string; phone?: string }) => {
+      if (!session) throw new Error('Please sign in again.');
+      const patch: Record<string, string> = {};
+      if (data.name !== undefined) patch.name = data.name.trim();
+      if (data.phone !== undefined) patch.phone = data.phone.trim();
+      // Only name/phone are updatable by users (column grants + trigger); role is never sent.
+      const { data: rows, error } = await supabase.from('profiles').update(patch).eq('id', session.user.id).select('*');
+      if (error) throw error;
+      if (!rows || rows.length === 0) throw new Error('Profile was not saved.');
+      setUser(toUser(rows[0], session));
+    },
+    [session]
   );
+
+  const refreshProfile = useCallback(async () => {
+    if (session) await loadProfile(session);
+  }, [session, loadProfile]);
+
+  const value = useMemo<AuthContextType>(
+    () => ({
+      user,
+      session,
+      loading: !sessionReady || !profileReady,
+      isAuthenticated: Boolean(session && user),
+      isAdmin: user?.role === 'admin' && user?.isActive !== false,
+      sendEmailOtp,
+      verifyEmailOtp,
+      sendPhoneOtp,
+      verifyPhoneOtp,
+      signOut,
+      updateProfile,
+      refreshProfile,
+    }),
+    [user, session, sessionReady, profileReady, sendEmailOtp, verifyEmailOtp, sendPhoneOtp, verifyPhoneOtp, signOut, updateProfile, refreshProfile]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
 export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used within an AuthProvider');
+  return ctx;
 };

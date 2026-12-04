@@ -1,5 +1,4 @@
 import React, { useState, useRef } from 'react';
-import { Navigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Check,
@@ -33,6 +32,7 @@ import { formatPrice } from '../utils/format';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
 import { propertyService } from '../services/propertyService';
+import { supabaseService } from '../services/supabaseService';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import Select from '../components/ui/Select';
@@ -41,13 +41,10 @@ import Textarea from '../components/ui/Textarea';
 const DRAFT_KEY = 'korutla_properties_sell_draft';
 
 export const SellPage: React.FC = () => {
-  const { isAuthenticated } = useAuth();
+  const { user, updateProfile } = useAuth();
   const { addToast } = useToast();
-
-  // Redirect to sign-in if not authenticated
-  if (!isAuthenticated) {
-    return <Navigate to="/signin?redirect=/sell" replace />;
-  }
+  const [submitting, setSubmitting] = useState(false);
+  // (/sell is wrapped in <RequireAuth> in App.tsx)
 
   const steps = [
     'Purpose',
@@ -108,16 +105,12 @@ export const SellPage: React.FC = () => {
   const [isNegotiable, setIsNegotiable] = useState(true);
 
   // Photos
-  const [photos, setPhotos] = useState<string[]>([
-    'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=1200&q=80',
-    'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?w=1200&q=80',
-    'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?w=1200&q=80',
-  ]);
+  const [photos, setPhotos] = useState<string[]>([]);
 
   // Contact
-  const [sellerName, setSellerName] = useState('Vinay Kumar');
-  const [sellerPhone, setSellerPhone] = useState('+91 98765 43210');
-  const [sellerEmail, setSellerEmail] = useState('vinay@example.com');
+  const [sellerName, setSellerName] = useState(user?.name && user.name !== 'Member' ? user.name : '');
+  const [sellerPhone, setSellerPhone] = useState(user?.phone ?? '');
+  const [sellerEmail, setSellerEmail] = useState(user?.email ?? '');
   const [preferredContact, setPreferredContact] = useState('whatsapp');
 
   const [submittedPropertyId, setSubmittedPropertyId] = useState('');
@@ -145,10 +138,41 @@ export const SellPage: React.FC = () => {
       return;
     }
 
+    if (currentStep === 6 && photos.length === 0) {
+      addToast('Please add at least one photo of the property', 'error');
+      return;
+    }
+
     if (currentStep === 8) {
-      // Submit action to Supabase & local store
-      const finalPrice = listingPurpose === 'sale' ? Number(price) || 0 : Number(rentPrice) || 0;
-      propertyService.addProperty({
+      void submitListing();
+      return;
+    }
+
+    setCurrentStep((prev) => Math.min(steps.length, prev + 1));
+  };
+
+  const submitListing = async () => {
+    const finalPrice = listingPurpose === 'sale' ? Number(price) : Number(rentPrice);
+    const areaValue = Number(area);
+    if (!finalPrice || finalPrice <= 0) {
+      addToast('Please enter a valid price', 'error');
+      return;
+    }
+    if (!areaValue || areaValue <= 0) {
+      addToast('Please enter the property area', 'error');
+      return;
+    }
+    if (photos.length === 0) {
+      addToast('Please add at least one photo', 'error');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      // Keep the contact details on the account profile so the review team can reach the owner.
+      if (sellerName.trim() || sellerPhone.trim()) {
+        await updateProfile({ name: sellerName.trim() || undefined, phone: sellerPhone.trim() || undefined });
+      }
+      const created = await propertyService.addProperty({
         title,
         description,
         price: finalPrice,
@@ -161,47 +185,40 @@ export const SellPage: React.FC = () => {
           city: city || 'Korutla',
           state: state || 'Telangana',
           locality: locality || 'Korutla Town',
-          address: address || `${locality}, Korutla - 505326`,
+          address: address || `${locality}, ${city || 'Korutla'}`,
           lat: 18.8208,
           lng: 78.7118,
         },
-        bedrooms: isPlot ? undefined : Number(bedrooms) || 3,
-        bathrooms: isPlot ? undefined : Number(bathrooms) || 3,
-        area: Number(area) || 1200,
+        bedrooms: isPlot ? undefined : Number(bedrooms) || undefined,
+        bathrooms: isPlot ? undefined : Number(bathrooms) || undefined,
+        area: areaValue,
         areaUnit: (areaUnit as any) || 'sqft',
-        facing: (facing as any) || 'east',
-        floor: isPlot ? undefined : Number(floor) || 1,
-        totalFloors: isPlot ? undefined : Number(totalFloors) || 2,
-        furnishing: isPlot ? undefined : (furnishing as any) || 'semi-furnished',
-        parking: isPlot ? undefined : Number(parking) || 1,
+        facing: (facing as any) || undefined,
+        floor: isPlot ? undefined : Number(floor) || undefined,
+        totalFloors: isPlot ? undefined : Number(totalFloors) || undefined,
+        furnishing: isPlot ? undefined : (furnishing as any) || undefined,
+        parking: isPlot ? undefined : Number(parking) || undefined,
         amenities,
-        images: photos.length > 0 ? photos : ['https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=1200&q=80'],
-        coverImage: photos[0] || 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=1200&q=80',
+        images: photos,
+        coverImage: photos[0],
         isVerified: false,
         isFeatured: false,
         isPremium: false,
         isNew: true,
         status: 'available',
-        agent: {
-          id: 'agent-1',
-          name: sellerName || 'Direct Owner',
-          phone: sellerPhone || '+91 98490 50532',
-          email: sellerEmail || 'owner@korutlaproperties.com',
-          photo: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&q=80',
-          isVerified: false,
-        },
-      }).then((created) => {
-        setSubmittedPropertyId(created.id);
-      }).catch(() => {
-        setSubmittedPropertyId(`prop-${Date.now()}`);
+        publishStatus: 'pending',
+        deposit: listingPurpose === 'rent' ? Number(deposit) || undefined : undefined,
+        // No agent is assigned by the submitter; the admin team assigns one on approval.
+        agent: { id: '', name: '', phone: '', email: '', photo: '', isVerified: false },
       });
-
+      setSubmittedPropertyId(created.id);
       setCurrentStep(9);
-      addToast('Property listing created successfully and saved to database!', 'success');
-      return;
+      addToast('Listing submitted for review.', 'success');
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : 'Could not submit your listing. Please try again.', 'error');
+    } finally {
+      setSubmitting(false);
     }
-
-    setCurrentStep((prev) => Math.min(steps.length, prev + 1));
   };
 
   const handleBack = () => {
@@ -231,40 +248,28 @@ export const SellPage: React.FC = () => {
   const [isUploading, setIsUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
-  const handleDeviceUpload = (files: FileList | null) => {
+  const handleDeviceUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setIsUploading(true);
-
-    const validFiles = Array.from(files).filter((f) => f.type.startsWith('image/'));
-    if (validFiles.length === 0) {
-      addToast('Please select valid image files (JPG, PNG, WEBP)', 'error');
+    const valid = Array.from(files).filter((f) => ['image/jpeg', 'image/png', 'image/webp'].includes(f.type));
+    if (valid.length === 0) {
+      addToast('Please select JPG, PNG or WebP images (max 5 MB each)', 'error');
       setIsUploading(false);
       return;
     }
-
-    let loadedCount = 0;
-    const uploadedUrls: string[] = [];
-
-    validFiles.forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const result = e.target?.result as string;
-        if (result) {
-          uploadedUrls.push(result);
-        }
-        loadedCount++;
-        if (loadedCount === validFiles.length) {
-          setPhotos((prev) => [...prev, ...uploadedUrls]);
-          setIsUploading(false);
-          addToast(`Successfully added ${uploadedUrls.length} photo(s) from your device!`, 'success');
-        }
-      };
-      reader.onerror = () => {
-        loadedCount++;
-        if (loadedCount === validFiles.length) setIsUploading(false);
-      };
-      reader.readAsDataURL(file);
-    });
+    const urls: string[] = [];
+    for (const file of valid) {
+      try {
+        urls.push(await supabaseService.uploadPropertyImage(file, 'submissions'));
+      } catch (e) {
+        addToast(e instanceof Error ? e.message : 'Photo upload failed', 'error');
+      }
+    }
+    if (urls.length > 0) {
+      setPhotos((prev) => [...prev, ...urls]);
+      addToast(`Uploaded ${urls.length} photo(s)`, 'success');
+    }
+    setIsUploading(false);
   };
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -280,19 +285,6 @@ export const SellPage: React.FC = () => {
       return [selected, ...copy];
     });
     addToast('Cover photo updated', 'info');
-  };
-
-  const addSimulatedPhoto = () => {
-    const samplePhotos = [
-      'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?w=1200&q=80',
-      'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?w=1200&q=80',
-      'https://images.unsplash.com/photo-1560440021016-11148af33886?w=1200&q=80',
-      'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=1200&q=80',
-      'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?w=1200&q=80',
-    ];
-    const nextPhoto = samplePhotos[photos.length % samplePhotos.length];
-    setPhotos((prev) => [...prev, nextPhoto]);
-    addToast('Sample photo added', 'success');
   };
 
   const removePhoto = (idx: number) => {
@@ -943,18 +935,10 @@ export const SellPage: React.FC = () => {
                       Take Photo / Browse Phone & Laptop
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={addSimulatedPhoto}
-                      className="inline-flex items-center gap-2 px-4 py-3 rounded-full border border-forest/20 text-forest text-sm font-semibold hover:bg-forest/5 transition cursor-pointer"
-                    >
-                      <Sparkles className="w-4 h-4 text-gold" />
-                      Add Sample Photo
-                    </button>
                   </div>
 
                   <p className="text-[11px] text-mutedGray/80 mt-4">
-                    Supports JPG, PNG, WEBP, HEIC • Drag & drop photos anywhere into this box
+                    Supports JPG, PNG, WEBP up to 5 MB • Drag & drop photos anywhere into this box
                   </p>
                 </div>
 
@@ -1169,10 +1153,10 @@ export const SellPage: React.FC = () => {
 
                 <div className="space-y-2 max-w-lg mx-auto">
                   <h2 className="font-serif text-3xl font-bold text-forest">
-                    Property Listed Successfully!
+                    Listing Submitted for Review
                   </h2>
                   <p className="text-sm text-mutedGray font-light leading-relaxed">
-                    Your property listing has been recorded and is now undergoing instant title and document check. Reference ID: <strong className="text-forest">{submittedPropertyId}</strong>.
+                    Your listing has been saved and is waiting for approval by the Korutla Properties team. It will appear publicly once approved. Reference ID: <strong className="text-forest">{submittedPropertyId}</strong>.
                   </p>
                 </div>
 
@@ -1217,6 +1201,8 @@ export const SellPage: React.FC = () => {
 
               <Button
                 onClick={handleNext}
+                isLoading={submitting}
+                disabled={submitting}
                 variant={currentStep === 8 ? 'gold' : 'primary'}
                 size="md"
                 rightIcon={<ChevronRight className="w-4 h-4" />}

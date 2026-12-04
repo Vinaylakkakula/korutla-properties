@@ -1,5 +1,5 @@
 import React from 'react';
-import { NavLink, Outlet, Link, Navigate } from 'react-router-dom';
+import { NavLink, Outlet, Link, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Building,
@@ -14,14 +14,23 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import Button from '../../components/ui/Button';
 
 export const DashboardLayout: React.FC = () => {
-  const { user, isAuthenticated, signOut } = useAuth();
+  const { user, signOut } = useAuth();
+  const navigate = useNavigate();
+  const { addToast } = useToast();
 
-  if (!isAuthenticated) {
-    return <Navigate to="/signin?redirect=/dashboard" replace />;
-  }
+  const handleSignOut = async () => {
+    try {
+      await signOut();
+      addToast('You have been signed out.', 'success');
+      navigate('/', { replace: true });
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : 'Could not sign out.', 'error');
+    }
+  };
 
   const navItems = [
     { to: '/dashboard', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" />, end: true },
@@ -66,8 +75,8 @@ export const DashboardLayout: React.FC = () => {
                 className="w-12 h-12 rounded-2xl object-cover border-2 border-forest"
               />
               <div className="truncate">
-                <h4 className="font-bold text-sm text-forest truncate">{user?.name || 'Vinay Kumar'}</h4>
-                <span className="text-xs text-mutedGray truncate block">{user?.email || 'vinay@example.com'}</span>
+                <h4 className="font-bold text-sm text-forest truncate">{user?.name || 'Member'}</h4>
+                <span className="text-xs text-mutedGray truncate block">{user?.email || user?.phone || ''}</span>
               </div>
             </div>
 
@@ -94,7 +103,7 @@ export const DashboardLayout: React.FC = () => {
 
             <div className="pt-4 border-t border-neutral-100">
               <button
-                onClick={signOut}
+                onClick={handleSignOut}
                 className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />

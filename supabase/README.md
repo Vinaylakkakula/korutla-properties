@@ -1,65 +1,51 @@
-# Korutla Properties — Supabase Backend Guide
+# Supabase setup - Korutla Properties
 
-This project is fully integrated with **Supabase** for:
-- **PostgreSQL Database** (Properties, Agents, Inquiries, Visits, Reviews, Saved Listings)
-- **Supabase Authentication** (Email & Password sign-up, sign-in, session state)
-- **Supabase Storage** (Property photos & cover images in `property-images` bucket)
-- **Row Level Security (RLS)** (Production-grade security policies)
+The app uses the official `@supabase/supabase-js` SDK. All access control is enforced in the database (RLS, column grants, triggers) - the React route guards are only UX.
 
----
+## 1. Create the project
+Create a project at supabase.com. Copy **Project URL** and the **anon public** key (Settings -> API) into `.env.local` (see `.env.example`). Never use the `service_role` key in the frontend.
 
-## Quick Setup (Client-Ready in 3 Steps)
+## 2. Run the SQL (in this order, SQL Editor)
+1. `supabase/schema.sql` - tables, RLS enabled, seed data. (Skip if tables already exist.)
+2. `supabase/migrations/001_secure_auth_and_rls.sql` - publish workflow, admin RPCs, triggers, least-privilege policies and column grants, storage bucket rules.
 
-### Step 1: Create a Free Supabase Project
-1. Go to [https://supabase.com](https://supabase.com) and click **Start your project**.
-2. Create an organization and click **New Project**.
-3. Name your project (e.g. `korutla-properties`), set a secure database password, and choose your preferred region (e.g., `South Asia (Mumbai)`).
+The migration is written to be re-runnable and does not drop data. Existing properties are marked `published`. **Take a backup (Database -> Backups) before running it on a live project.** It replaces all old policies - including the previous permissive ones.
 
-### Step 2: Run the Database Schema
-1. In your Supabase dashboard, navigate to the **SQL Editor** tab on the left menu.
-2. Click **New query**.
-3. Open `supabase/schema.sql` from this repository, copy the entire SQL content, and paste it into the editor.
-4. Click **Run** (or press `Ctrl+Enter` / `Cmd+Enter`).
-   > This automatically creates:
-   > - All tables: `properties`, `agents`, `inquiries`, `property_visits`, `saved_properties`, `profiles`, `reviews`
-   > - Row Level Security (RLS) policies
-   > - Automatic profile creation trigger on user signup
-   > - Public `property-images` storage bucket
-   > - Pre-loaded Korutla (505326) seed properties and agents
+## 3. Email OTP (primary login)
+Authentication -> Providers -> Email: enable; keep "Confirm email" on.
+Authentication -> Email Templates -> **Magic Link** and **Confirm signup**: the body must include `{{ .Token }}` so users receive the 6-digit code, e.g.
+`Your Korutla Properties code is {{ .Token }}`
+Authentication -> Providers -> Email -> OTP length: **6**, expiry as desired (default 1 hour; shorter is safer).
 
-### Step 3: Configure Environment Variables
-1. In your Supabase project dashboard, navigate to **Project Settings** -> **API**.
-2. Copy your **Project URL** and **Project API Key (`anon` `public`)**.
-3. In the root of your application, create or edit `.env`:
-   ```env
-   VITE_SUPABASE_URL=https://your-project-id.supabase.co
-   VITE_SUPABASE_ANON_KEY=eyJhbGciOi...
-   ```
-4. Restart your development server (`npm run dev`). That's it!
+**SMTP:** Supabase's built-in email sender is for testing only (a handful of emails per hour). For production, configure custom SMTP (Authentication -> SMTP Settings) with a provider such as Resend, SendGrid, Brevo, SES. Until then OTP emails may be rate limited or not delivered.
 
----
+## 4. Phone OTP (optional, +91)
+Phone OTP needs an SMS provider (Twilio, MessageBird, Vonage, TextLocal). **It is not free** - each SMS is billed by the provider, and Indian SMS routes may need DLT registration. Enable Authentication -> Providers -> Phone and add provider credentials. If it is not configured the app shows a clear "not configured" error; it never pretends an SMS was sent. Email OTP works without it.
 
-## Dual-Mode Client Ready Architecture
+## 5. Create the first admin
+Admins are never created from the UI, from user metadata, or from client code.
+1. Sign in once at `/signin` with the admin's email (this creates the profile).
+2. In the SQL Editor run:
+```sql
+UPDATE public.profiles SET role = 'admin' WHERE email = 'admin@example.com';
+```
+3. Sign in at `/admin/login` with an email OTP.
 
-This application is built with **hybrid client-ready architecture**:
-- **With Supabase Keys**: Connects live to Supabase for real-time reads, writes, auth, and image storage.
-- **Without Supabase Keys (or Offline Preview)**: Seamlessly uses the local memory & browser localStorage cache with zero crashes, mock auth accounts, and 22+ verified Korutla properties pre-loaded.
+To demote: set `role = 'buyer'`. Role changes for non-admins are done in Admin -> Users.
 
----
+## 6. Storage
+The migration creates the public `property-images` bucket (5 MB limit, JPEG/PNG/WebP). Admins may write under `properties/`; signed-in users may upload only under `submissions/<their uid>/`. Verify in Storage -> Policies.
 
-## Database Tables Overview
+## 7. URLs and sessions
+Authentication -> URL Configuration: set Site URL to your production domain and add local/preview URLs to Redirect URLs. Sessions persist in the browser, refresh automatically and sync across tabs.
 
-| Table | Purpose |
-|---|---|
-| `properties` | All property listings (villas, apartments, plots, commercial, farm land) with pricing, specs, amenities, and Korutla coordinates |
-| `agents` | Verified property consultants in Korutla (505326) |
-| `inquiries` | Direct inquiries sent from property detail pages |
-| `property_visits` | Scheduled site visits and video walkthroughs |
-| `saved_properties` | User favorite / saved listings |
-| `profiles` | User profiles linked to Supabase Auth (`auth.users`) |
-| `reviews` | Verified buyer and tenant reviews |
+## 8. Deployment
+Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in your host (Vercel/Netlify/etc.), then `npm run build`. Configure an SPA fallback so `/admin/*` and `/property/*` serve `index.html`.
 
----
-
-## Storage Buckets
-- **Bucket**: `property-images` (Public access enabled for property photographs)
+## 9. Rotate the previously exposed anon key
+An earlier version hard-coded a project URL and anon key in the source. The anon key is public by design, but since it was committed you should rotate it, and make sure the old RLS policies are gone (migration 001 does this):
+1. Supabase Dashboard -> Project Settings -> API -> JWT Settings / API keys -> generate a new anon key (or rotate the JWT secret, which invalidates all keys and sessions).
+2. Update `.env.local` and every deployment environment variable.
+3. Rebuild and redeploy.
+4. Confirm that `select` on `properties` as anon no longer returns address/images/plot details and that writes are rejected.
+If the old project held real user data, also review Authentication -> Users and the `inquiries`/`visits` tables for anything inserted by outsiders.

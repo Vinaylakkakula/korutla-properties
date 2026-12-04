@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -18,19 +18,63 @@ import {
 import { propertyService } from '../services/propertyService';
 import { supabaseService } from '../services/supabaseService';
 import { useToast } from '../context/ToastContext';
+import { useAuth } from '../context/AuthContext';
+import { Property } from '../types/property';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import Textarea from '../components/ui/Textarea';
 
 export const ScheduleVisitPage: React.FC = () => {
   const { propertyId } = useParams<{ propertyId: string }>();
+  const [state, setState] = useState<{ status: 'loading' | 'ready' | 'missing' | 'error'; property?: Property; message?: string }>({
+    status: 'loading',
+  });
+
+  useEffect(() => {
+    let active = true;
+    setState({ status: 'loading' });
+    propertyService
+      .loadDetails(propertyId || '')
+      .then((p) => active && setState(p ? { status: 'ready', property: p } : { status: 'missing' }))
+      .catch((e: unknown) =>
+        active && setState({ status: 'error', message: e instanceof Error ? e.message : 'Could not load property.' })
+      );
+    return () => {
+      active = false;
+    };
+  }, [propertyId]);
+
+  if (state.status === 'loading') {
+    return (
+      <div className="pt-40 pb-24 flex justify-center" role="status" aria-label="Loading">
+        <div className="w-10 h-10 border-4 border-forest/20 border-t-forest rounded-full animate-spin" />
+      </div>
+    );
+  }
+  if (state.status !== 'ready' || !state.property) {
+    return (
+      <div className="pt-32 pb-24 max-w-xl mx-auto px-4 text-center">
+        <h2 className="font-serif text-3xl font-bold text-forest mb-3">
+          {state.status === 'error' ? 'Could not load property' : 'Property not found'}
+        </h2>
+        {state.message && <p className="text-sm text-mutedGray mb-6 break-words">{state.message}</p>}
+        <Button to="/buy" variant="primary" size="md">
+          Browse properties
+        </Button>
+      </div>
+    );
+  }
+  return <ScheduleVisitContent key={state.property.id} property={state.property} />;
+};
+
+const ScheduleVisitContent: React.FC<{ property: Property }> = ({ property }) => {
   const { addToast } = useToast();
+  const { user } = useAuth();
+  const [submitting, setSubmitting] = useState(false);
 
-  const property = propertyService.getPropertyById(propertyId || '') || propertyService.getAllProperties()[0];
-
-  const [visitorName, setVisitorName] = useState('');
-  const [visitorPhone, setVisitorPhone] = useState('');
-  const [visitorEmail, setVisitorEmail] = useState('');
+  const [visitorName, setVisitorName] = useState(user?.name && user.name !== 'Member' ? user.name : '');
+  const [visitorPhone, setVisitorPhone] = useState(user?.phone ?? '');
+  const [visitorEmail, setVisitorEmail] = useState(user?.email ?? '');
   const [scheduledDate, setScheduledDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 1);
@@ -49,40 +93,30 @@ export const ScheduleVisitPage: React.FC = () => {
     '05:00 PM - 06:00 PM',
   ];
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!visitorName || !visitorPhone || !visitorEmail) {
+    if (!visitorName.trim() || !visitorPhone.trim() || !visitorEmail.trim()) {
       addToast('Please fill out all required contact fields', 'error');
       return;
     }
-    supabaseService.scheduleVisit({
-      propertyId: property.id,
-      userId: `usr-${Date.now()}`,
-      userName: visitorName,
-      userPhone: visitorPhone,
-      scheduledDate,
-      scheduledTime: timeSlot,
-      notes: `${visitType === 'video' ? '[Video Walkthrough] ' : ''}${notes}`,
-    });
-
-    // Create real-time notification for Priya Reddy / Assigned Agent
-    supabaseService.createNotification({
-      agentId: property.agent.id,
-      agentName: property.agent.name,
-      type: 'visit',
-      title: 'New Site Visit Scheduled',
-      message: `${visitorName} booked a ${visitType} visit on ${scheduledDate} (${timeSlot}) for "${property.title}".`,
-      propertyId: property.id,
-      propertyTitle: property.title,
-      customerName: visitorName,
-      customerPhone: visitorPhone,
-      customerEmail: visitorEmail,
-      scheduledDate,
-      scheduledTime: timeSlot,
-    });
-
-    setIsSubmitted(true);
-    addToast(`Site visit booked! Notification sent to agent ${property.agent.name}.`, 'success');
+    setSubmitting(true);
+    try {
+      await supabaseService.scheduleVisit({
+        propertyId: property.id,
+        userName: visitorName.trim(),
+        userPhone: visitorPhone.trim(),
+        scheduledDate,
+        scheduledTime: timeSlot,
+        notes: `${visitType === 'video' ? '[Video Walkthrough] ' : ''}${notes}`.trim(),
+      });
+      // Agent/admin notification is created by a database trigger.
+      setIsSubmitted(true);
+      addToast('Visit request submitted. The agent will confirm your slot.', 'success');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Could not submit your visit request.', 'error');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (isSubmitted) {
@@ -98,11 +132,11 @@ export const ScheduleVisitPage: React.FC = () => {
           </div>
 
           <h2 className="font-serif text-3xl font-bold text-forest mb-2">
-            Visit Scheduled Successfully!
+            Visit Request Submitted
           </h2>
           <p className="text-sm text-mutedGray max-w-md mx-auto mb-6 font-light leading-relaxed">
-            Your booking reference has been confirmed and dispatched to{' '}
-            <strong className="text-forest font-bold">{property.agent.name}</strong>&apos;s agent portal.
+            Your request has been sent to{' '}
+            <strong className="text-forest font-bold">{property.agent.name}</strong>&apos;s dashboard. You will be contacted to confirm the slot.
           </p>
 
           {/* Agent notification preview */}
@@ -381,8 +415,8 @@ export const ScheduleVisitPage: React.FC = () => {
                 />
               </div>
 
-              <Button type="submit" variant="primary" size="lg" className="w-full">
-                Confirm & Schedule Visit
+              <Button type="submit" variant="primary" size="lg" className="w-full" isLoading={submitting}>
+                Request Site Visit
               </Button>
             </form>
           </div>

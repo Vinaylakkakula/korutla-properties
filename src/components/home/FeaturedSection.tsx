@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { properties } from '../../data/properties';
+import { propertyService } from '../../services/propertyService';
 import PropertyCard from '../ui/PropertyCard';
 import SectionHeading from '../ui/SectionHeading';
 
 export const FeaturedSection: React.FC = () => {
+  const properties = propertyService.getAllProperties();
   const [filter, setFilter] = useState<'all' | 'villa' | 'apartment' | 'plot' | 'farm'>('all');
 
   const filteredProperties = properties

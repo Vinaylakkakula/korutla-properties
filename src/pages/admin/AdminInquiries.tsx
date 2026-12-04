@@ -1,247 +1,193 @@
-import React, { useState, useEffect } from 'react';
-import {
-  MessageSquare,
-  Search,
-  Phone,
-  Mail,
-  MessageCircle,
-  Trash2,
-  CheckCircle2,
-  Clock,
-  Send,
-  User,
-} from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Mail, MessageCircle, Phone, Trash2, StickyNote } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { supabaseService } from '../../services/supabaseService';
-import { Inquiry, Property } from '../../types/property';
+import { Inquiry } from '../../types/property';
 import { useToast } from '../../context/ToastContext';
+import { useAsync } from '../../hooks/useAsync';
+import { ErrorBlock, LoadingBlock } from '../../components/common/AsyncState';
+import { Card, ConfirmDialog, FilterSelect, PageHeader, Pagination, Pill, SearchBox, Table, Td, formatDateTime, paginate, statusTone } from '../../components/admin/kit';
+import Button from '../../components/ui/Button';
+import Modal from '../../components/ui/Modal';
+import Textarea from '../../components/ui/Textarea';
+
+const PAGE_SIZE = 10;
 
 export const AdminInquiries: React.FC = () => {
   const { addToast } = useToast();
-  const [inquiries, setInquiries] = useState<Inquiry[]>([]);
-  const [properties, setProperties] = useState<Record<string, Property>>({});
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [loading, setLoading] = useState(true);
-
-  const fetchData = async () => {
-    try {
-      const [inqData, propData] = await Promise.all([
-        supabaseService.getInquiries(),
-        supabaseService.getProperties(),
-      ]);
-      setInquiries(inqData);
-      const propMap: Record<string, Property> = {};
-      propData.forEach((p) => {
-        propMap[p.id] = p;
-      });
-      setProperties(propMap);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchData();
+  const [params] = useSearchParams();
+  const { data, loading, error, reload } = useAsync(async () => {
+    const [inquiries, properties, agents] = await Promise.all([
+      supabaseService.getInquiries(),
+      supabaseService.getProperties(),
+      supabaseService.getAgents(),
+    ]);
+    return { inquiries, properties, agents };
   }, []);
 
-  const handleStatusChange = async (id: string, status: Inquiry['status']) => {
-    await supabaseService.updateInquiryStatus(id, status);
-    setInquiries((prev) => prev.map((i) => (i.id === id ? { ...i, status } : i)));
-    addToast(`Inquiry marked as ${status}`, 'success');
-  };
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState(params.get('status') ?? 'all');
+  const [agentFilter, setAgentFilter] = useState('all');
+  const [propertyFilter, setPropertyFilter] = useState('all');
+  const [page, setPage] = useState(1);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [del, setDel] = useState<Inquiry | null>(null);
+  const [notesFor, setNotesFor] = useState<Inquiry | null>(null);
+  const [notes, setNotes] = useState('');
+  const [followUp, setFollowUp] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const handleDelete = async (id: string) => {
-    if (window.confirm('Are you sure you want to delete this inquiry?')) {
-      await supabaseService.deleteInquiry(id);
-      setInquiries((prev) => prev.filter((i) => i.id !== id));
-      addToast('Inquiry deleted', 'info');
+  const propTitle = (id: string) => data?.properties.find((p) => p.id === id)?.title ?? 'Removed property';
+  const inquiries = data?.inquiries ?? [];
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return inquiries.filter((i) => {
+      if (q && !`${i.userName} ${i.userEmail} ${i.userPhone} ${i.message}`.toLowerCase().includes(q)) return false;
+      if (status !== 'all' && i.status !== status) return false;
+      if (agentFilter !== 'all' && (i.agentId ?? '') !== (agentFilter === 'none' ? '' : agentFilter)) return false;
+      if (propertyFilter !== 'all' && i.propertyId !== propertyFilter) return false;
+      return true;
+    });
+  }, [inquiries, search, status, agentFilter, propertyFilter]);
+  useEffect(() => setPage(1), [search, status, agentFilter, propertyFilter]);
+
+  const update = async (i: Inquiry, patch: Parameters<typeof supabaseService.updateInquiry>[1], ok: string) => {
+    setBusyId(i.id);
+    try {
+      await supabaseService.updateInquiry(i.id, patch);
+      addToast(ok, 'success');
+      reload();
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : 'Update failed.', 'error');
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const filtered = inquiries.filter((inq) => {
-    const matchSearch =
-      inq.userName.toLowerCase().includes(search.toLowerCase()) ||
-      inq.userPhone.includes(search) ||
-      inq.message.toLowerCase().includes(search.toLowerCase());
-    const matchStatus = statusFilter === 'all' || inq.status === statusFilter;
-    return matchSearch && matchStatus;
-  });
+  const openNotes = (i: Inquiry) => {
+    setNotesFor(i);
+    setNotes(i.adminNotes ?? '');
+    setFollowUp(i.followUpAt ? i.followUpAt.slice(0, 10) : '');
+  };
+
+  const saveNotes = async () => {
+    if (!notesFor) return;
+    setSaving(true);
+    try {
+      await supabaseService.updateInquiry(notesFor.id, {
+        adminNotes: notes,
+        followUpAt: followUp ? new Date(followUp).toISOString() : null,
+      });
+      addToast('Notes saved.', 'success');
+      setNotesFor(null);
+      reload();
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : 'Could not save notes.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!del) return;
+    setBusyId(del.id);
+    try {
+      await supabaseService.deleteInquiry(del.id);
+      addToast('Inquiry deleted.', 'success');
+      setDel(null);
+      reload();
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : 'Delete failed.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (loading) return <LoadingBlock />;
+  if (error || !data) return <ErrorBlock message={error ?? 'Could not load inquiries.'} onRetry={reload} />;
+
+  const digits = (s: string) => s.replace(/\D/g, '');
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="bg-white rounded-3xl p-6 border border-neutral-200/80 shadow-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="font-serif text-2xl font-bold text-forest">Inquiries & Buyer Leads</h2>
-          <p className="text-xs text-mutedGray font-light">
-            Customer inquiries submitted on properties across Korutla (505326).
-          </p>
+    <div>
+      <PageHeader title="Inquiries" subtitle={`${filtered.length} of ${inquiries.length} inquiries`} />
+      <Card>
+        <div className="flex flex-wrap gap-2 p-4 border-b border-neutral-100">
+          <SearchBox value={search} onChange={setSearch} placeholder="Search name, contact, message…" />
+          <FilterSelect label="Status" value={status} onChange={setStatus} options={[
+            { value: 'all', label: 'All statuses' }, { value: 'pending', label: 'Pending' }, { value: 'responded', label: 'Responded' }, { value: 'closed', label: 'Closed' },
+          ]} />
+          <FilterSelect label="Agent" value={agentFilter} onChange={setAgentFilter} options={[
+            { value: 'all', label: 'All agents' }, { value: 'none', label: 'Unassigned' },
+            ...data.agents.map((a) => ({ value: a.id, label: a.name })),
+          ]} />
+          <FilterSelect label="Property" value={propertyFilter} onChange={setPropertyFilter} options={[
+            { value: 'all', label: 'All properties' },
+            ...data.properties.map((p) => ({ value: p.id, label: p.title.slice(0, 40) })),
+          ]} />
         </div>
+        <Table head={['Customer', 'Property', 'Message', 'Agent', 'Status', 'Received', 'Actions']} isEmpty={filtered.length === 0} empty="No inquiries found.">
+          {paginate(filtered, page, PAGE_SIZE).map((i) => (
+            <tr key={i.id} className="hover:bg-neutral-50/60 align-top">
+              <Td>
+                <div className="min-w-40">
+                  <div className="font-medium">{i.userName}</div>
+                  <div className="text-xs text-mutedGray">{i.userPhone}</div>
+                  <div className="text-xs text-mutedGray">{i.userEmail}</div>
+                </div>
+              </Td>
+              <Td className="max-w-44"><span className="line-clamp-2 text-xs">{propTitle(i.propertyId)}</span></Td>
+              <Td><p className="max-w-xs line-clamp-3 text-sm">{i.message}</p>
+                {i.followUpAt && <p className="text-[11px] text-amber-700 mt-1">Follow up: {new Date(i.followUpAt).toLocaleDateString('en-IN')}</p>}
+              </Td>
+              <Td>
+                <select value={i.agentId ?? ''} disabled={busyId === i.id} aria-label="Assign agent"
+                  onChange={(e) => update(i, { agentId: e.target.value || null }, 'Agent assignment saved.')}
+                  className="text-xs rounded-md border border-neutral-200 px-1.5 py-1 bg-white max-w-32">
+                  <option value="">Unassigned</option>
+                  {data.agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+              </Td>
+              <Td>
+                <select value={i.status} disabled={busyId === i.id} aria-label="Status"
+                  onChange={(e) => update(i, { status: e.target.value as Inquiry['status'] }, 'Status updated.')}
+                  className="text-xs rounded-md border border-neutral-200 px-1.5 py-1 bg-white">
+                  <option value="pending">pending</option><option value="responded">responded</option><option value="closed">closed</option>
+                </select>
+                <div className="mt-1"><Pill tone={statusTone(i.status)}>{i.status}</Pill></div>
+              </Td>
+              <Td className="text-xs whitespace-nowrap">{formatDateTime(i.createdAt)}</Td>
+              <Td>
+                <div className="flex gap-0.5">
+                  {i.userPhone && <a href={`tel:${i.userPhone}`} aria-label="Call" title="Call" className="p-1.5 rounded-md hover:bg-neutral-100"><Phone className="w-4 h-4" /></a>}
+                  {i.userPhone && <a href={`https://wa.me/${digits(i.userPhone)}`} target="_blank" rel="noopener noreferrer" aria-label="WhatsApp" title="WhatsApp" className="p-1.5 rounded-md hover:bg-neutral-100 text-emerald-600"><MessageCircle className="w-4 h-4" /></a>}
+                  {i.userEmail && <a href={`mailto:${i.userEmail}`} aria-label="Email" title="Email" className="p-1.5 rounded-md hover:bg-neutral-100"><Mail className="w-4 h-4" /></a>}
+                  <button aria-label="Notes and follow-up" title="Notes and follow-up" onClick={() => openNotes(i)} className={`p-1.5 rounded-md hover:bg-neutral-100 cursor-pointer ${i.adminNotes ? 'text-amber-600' : ''}`}><StickyNote className="w-4 h-4" /></button>
+                  <button aria-label="Delete" title="Delete" onClick={() => setDel(i)} className="p-1.5 rounded-md hover:bg-neutral-100 text-red-600 cursor-pointer"><Trash2 className="w-4 h-4" /></button>
+                </div>
+              </Td>
+            </tr>
+          ))}
+        </Table>
+        <Pagination page={page} pageSize={PAGE_SIZE} total={filtered.length} onPage={setPage} />
+      </Card>
 
-        <div className="flex items-center gap-2">
-          <a
-            href="https://api.whatsapp.com/send?phone=919440150532&text=Hello%20Priya%20Reddy,%20please%20review%20pending%20buyer%20inquiries%20in%20Korutla."
-            target="_blank"
-            rel="noreferrer"
-            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition flex items-center gap-1.5 shadow-sm"
-          >
-            <MessageCircle className="w-3.5 h-3.5" />
-            <span>Notify Priya Reddy on WhatsApp</span>
-          </a>
-        </div>
-      </div>
-
-      {/* Filter Bar */}
-      <div className="bg-white rounded-2xl p-4 border border-neutral-200/80 shadow-subtle flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="w-4 h-4 text-mutedGray absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by customer name, phone number, or inquiry message..."
-            className="w-full pl-10 pr-4 py-2 rounded-xl border border-neutral-200 text-xs focus:outline-none focus:border-forest"
-          />
-        </div>
-
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="px-3 py-2 rounded-xl border border-neutral-200 text-xs bg-white focus:outline-none focus:border-forest"
-        >
-          <option value="all">All Inquiries ({inquiries.length})</option>
-          <option value="pending">Pending Attention</option>
-          <option value="responded">Responded</option>
-          <option value="closed">Closed</option>
-        </select>
-      </div>
-
-      {/* Inquiries List Cards */}
-      <div className="space-y-4">
-        {filtered.length === 0 ? (
-          <div className="bg-white rounded-3xl p-12 text-center text-mutedGray border border-neutral-200 text-xs">
-            No inquiries match your search.
+      <Modal isOpen={Boolean(notesFor)} onClose={() => setNotesFor(null)} title="Internal notes" size="md">
+        <div className="space-y-4">
+          <p className="text-xs text-mutedGray">Only administrators can see these notes.</p>
+          <Textarea label="Notes" rows={5} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <div>
+            <label htmlFor="follow-up" className="text-xs font-semibold uppercase tracking-wider text-charcoal/80 block mb-1.5">Follow-up date</label>
+            <input id="follow-up" type="date" value={followUp} onChange={(e) => setFollowUp(e.target.value)} className="border border-neutral-200 rounded-lg px-3 py-2 text-sm" />
           </div>
-        ) : (
-          filtered.map((inq) => {
-            const prop = properties[inq.propertyId];
-            const agentName = prop?.agent?.name || 'Priya Reddy';
-            const agentPhone = prop?.agent?.phone || '+91 94401 50532';
-
-            return (
-              <div
-                key={inq.id}
-                className="bg-white rounded-3xl p-6 border border-neutral-200/80 shadow-subtle hover:shadow-md transition space-y-4"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-neutral-100">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-forest/5 flex items-center justify-center text-forest font-bold font-serif text-sm">
-                      {inq.userName.charAt(0)}
-                    </div>
-                    <div>
-                      <h4 className="font-bold text-forest text-sm">{inq.userName}</h4>
-                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-mutedGray">
-                        <span className="flex items-center gap-1">
-                          <Phone className="w-3 h-3 text-gold" /> {inq.userPhone}
-                        </span>
-                        {inq.userEmail && (
-                          <span className="flex items-center gap-1">
-                            <Mail className="w-3 h-3 text-gold" /> {inq.userEmail}
-                          </span>
-                        )}
-                        <span className="flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-gold" />{' '}
-                          {new Date(inq.createdAt).toLocaleString()}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-mutedGray">Status:</span>
-                    <select
-                      value={inq.status}
-                      onChange={(e) =>
-                        handleStatusChange(inq.id, e.target.value as Inquiry['status'])
-                      }
-                      className={`text-xs font-bold rounded-lg border px-3 py-1 bg-white cursor-pointer ${
-                        inq.status === 'pending'
-                          ? 'border-amber-400 text-amber-700 bg-amber-50'
-                          : inq.status === 'responded'
-                          ? 'border-emerald-400 text-emerald-700 bg-emerald-50'
-                          : 'border-neutral-300 text-neutral-600'
-                      }`}
-                    >
-                      <option value="pending">Pending</option>
-                      <option value="responded">Responded</option>
-                      <option value="closed">Closed</option>
-                    </select>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(inq.id)}
-                      className="p-1.5 rounded-lg border border-red-200 text-red-500 hover:bg-red-50 cursor-pointer"
-                      title="Delete inquiry"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Property & Inquiry details */}
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-                  <div className="md:col-span-8 space-y-2">
-                    <div className="text-xs">
-                      <span className="text-mutedGray">Target Property: </span>
-                      <strong className="text-forest">
-                        {prop?.title || 'Korutla Duplex Villa / Plot'}
-                      </strong>
-                      {prop?.location?.locality && (
-                        <span className="text-mutedGray"> ({prop.location.locality})</span>
-                      )}
-                    </div>
-
-                    <div className="p-3.5 rounded-2xl bg-ivory-50 border border-neutral-200/60 text-xs text-charcoal italic">
-                      &ldquo;{inq.message}&rdquo;
-                    </div>
-                  </div>
-
-                  {/* Actions / Dispatch */}
-                  <div className="md:col-span-4 flex flex-col gap-2">
-                    {/* Notify Priya Reddy */}
-                    <a
-                      href={`https://api.whatsapp.com/send?phone=${agentPhone.replace(/[^0-9]/g, '')}&text=${encodeURIComponent(
-                        `Hello ${agentName}, new inquiry lead from Korutla Properties:\n\nCustomer: ${inq.userName}\nPhone: ${inq.userPhone}\nProperty: ${prop?.title || 'Listing'}\nMessage: ${inq.message}`
-                      )}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-forest hover:bg-forest/90 text-white font-semibold text-xs shadow-sm transition"
-                    >
-                      <Send className="w-3.5 h-3.5 text-gold" />
-                      <span>Notify {agentName}</span>
-                    </a>
-
-                    {/* WhatsApp Customer Directly */}
-                    <a
-                      href={`https://api.whatsapp.com/send?phone=${inq.userPhone.replace(/[^0-9]/g, '')}&text=${encodeURIComponent(
-                        `Hello ${inq.userName}, thank you for your inquiry on "${prop?.title || 'Korutla property'}". We would love to share photos, floor plans, and schedule a site visit for you.`
-                      )}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-sm transition"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      <span>WhatsApp Customer</span>
-                    </a>
-                  </div>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" size="sm" onClick={() => setNotesFor(null)}>Cancel</Button>
+            <Button variant="primary" size="sm" isLoading={saving} onClick={saveNotes}>Save</Button>
+          </div>
+        </div>
+      </Modal>
+      <ConfirmDialog open={Boolean(del)} title="Delete inquiry" message="Permanently delete this inquiry?" confirmLabel="Delete" danger busy={busyId === del?.id} onConfirm={confirmDelete} onCancel={() => setDel(null)} />
     </div>
   );
 };
